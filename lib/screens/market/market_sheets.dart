@@ -11,16 +11,6 @@ double? _num(TextEditingController c) =>
 String _plain(double v) =>
     v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
-Future<DateTime?> _pickDay(BuildContext context, DateTime initial) {
-  final today = DateUtils.dateOnly(DateTime.now());
-  return showDatePicker(
-    context: context,
-    initialDate: initial.isBefore(today) ? today : initial,
-    firstDate: today,
-    lastDate: today.add(const Duration(days: 60)),
-  );
-}
-
 /// A form sheet that runs [onSave], showing any StateError it throws.
 /// [onSave] returns the value to close with.
 class _FormSheet<T> extends StatefulWidget {
@@ -104,104 +94,6 @@ Future<double?> showPriceSheet(
   );
 }
 
-/// Buyer's offer on a listing: price, kg (part allowed), pickup day.
-/// Returns the new deal's id.
-Future<String?> showMakeOfferSheet(BuildContext context, String sampleId) {
-  final market = MarketService.instance;
-  final l = market.sampleListingById(sampleId)!;
-  final left = market.sampleKgLeft(l);
-  final price = TextEditingController(text: _plain(market.samplePrice(l)));
-  final kg = TextEditingController(text: _plain(left));
-  var pickup = DateUtils.dateOnly(DateTime.now()).add(const Duration(days: 2));
-  return showRubberSheet<String>(
-    context,
-    StatefulBuilder(
-      builder: (context, setOuter) {
-        return _FormSheet<String>(
-          key: const Key('offer-sheet'),
-          title: 'Make offer',
-          subtitle:
-              '${l.productType} · ${formatKg(left)} · asking '
-              '${formatRupees(market.samplePrice(l))}/kg',
-          buttonLabel: 'Send offer',
-          // The total follows what's typed.
-          aboveButton: ListenableBuilder(
-            listenable: Listenable.merge([price, kg]),
-            builder: (_, _) =>
-                _totalLine("You'll pay", (_num(price) ?? 0) * (_num(kg) ?? 0)),
-          ),
-          fields: (setState) => [
-            SheetTextField(
-              key: const Key('offer-price'),
-              label: 'Your price per kg',
-              controller: price,
-              suffixText: '₹/kg',
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            SheetTextField(
-              key: const Key('offer-kg'),
-              label: 'How much (up to ${formatKg(left)})',
-              controller: kg,
-              suffixText: 'kg',
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            SheetTapField(
-              label: 'Pickup day',
-              value: formatDate(pickup),
-              icon: Icons.event_outlined,
-              onTap: () async {
-                final d = await _pickDay(context, pickup);
-                if (d != null) setOuter(() => pickup = d);
-              },
-            ),
-          ],
-          onSave: () => market
-              .makeOffer(
-                sampleId,
-                price: _num(price) ?? 0,
-                kg: _num(kg) ?? 0,
-                pickup: pickup,
-              )
-              .id,
-        );
-      },
-    ),
-  );
-}
-
-Widget _totalLine(String label, double amount) => Container(
-  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-  decoration: BoxDecoration(
-    color: const Color(0xFFF2F8F4),
-    borderRadius: BorderRadius.circular(12),
-    border: Border.all(color: const Color(0xFFCFE0D5)),
-  ),
-  child: Row(
-    children: [
-      Expanded(
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 13, color: SheetStyle.labelColor),
-        ),
-      ),
-      Text(
-        formatRupees(amount),
-        style: const TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.bold,
-          color: SheetStyle.primary,
-        ),
-      ),
-    ],
-  ),
-);
-
 /// Weight at pickup. Asks why when it's less than [agreedKg].
 /// Returns (kg, reason).
 Future<(double, String?)?> showWeighSheet(
@@ -254,7 +146,8 @@ Future<(double, String?)?> showWeighSheet(
   );
 }
 
-/// Buyer pays: amount, Cash or UPI, optional UPI ref.
+/// Buyer pays: amount, Cash or UPI, optional UPI ref. (Buying side, kept
+/// for the dealer app.)
 Future<(double, String, String)?> showPaySheet(
   BuildContext context, {
   required double owed,
@@ -381,76 +274,6 @@ Future<String?> showCancelSheet(BuildContext context, {required bool late}) {
         if (reason == null) throw StateError('Pick a reason.');
         return reason!;
       },
-    ),
-  );
-}
-
-/// Buyer posts what they want.
-Future<bool?> showWantedSheet(BuildContext context) {
-  final market = MarketService.instance;
-  final grades = {for (final l in MarketService.sampleListings) l.productType}
-      .toList();
-  var grade = grades.first;
-  final kg = TextEditingController();
-  final max = TextEditingController(text: _plain(MarketService.rateOf(grade)));
-  var by = DateUtils.dateOnly(DateTime.now()).add(const Duration(days: 7));
-  return showRubberSheet<bool>(
-    context,
-    StatefulBuilder(
-      builder: (context, setOuter) => _FormSheet<bool>(
-        key: const Key('wanted-sheet'),
-        title: 'Post what you want',
-        subtitle: 'Growers with this grade in stock are told.',
-        buttonLabel: 'Post',
-        fields: (setState) => [
-          const SheetSection('Grade'),
-          SheetChoiceChips<String>(
-            options: grades,
-            selected: grade,
-            labelOf: (g) => g,
-            pill: true,
-            onSelected: (g) => setState(() {
-              grade = g;
-              max.text = _plain(MarketService.rateOf(g));
-            }),
-          ),
-          const SizedBox(height: 10),
-          SheetTextField(
-            key: const Key('wanted-kg'),
-            label: 'How much',
-            controller: kg,
-            suffixText: 'kg',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          ),
-          const SizedBox(height: 10),
-          SheetTextField(
-            key: const Key('wanted-max'),
-            label: 'Up to (per kg)',
-            controller: max,
-            suffixText: '₹/kg',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          ),
-          const SizedBox(height: 10),
-          SheetTapField(
-            label: 'Needed by',
-            value: formatDate(by),
-            icon: Icons.event_outlined,
-            onTap: () async {
-              final d = await _pickDay(context, by);
-              if (d != null) setOuter(() => by = d);
-            },
-          ),
-        ],
-        onSave: () {
-          market.postWanted(
-            productType: grade,
-            kg: _num(kg) ?? 0,
-            maxPrice: _num(max) ?? 0,
-            by: by,
-          );
-          return true;
-        },
-      ),
     ),
   );
 }

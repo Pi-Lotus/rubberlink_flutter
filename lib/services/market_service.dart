@@ -18,10 +18,13 @@ class SampleBuyer {
   const SampleBuyer(this.name, this.alias, this.km, this.verified, this.trust);
 }
 
-/// The market, as an on-phone demo: this phone plays the grower (selling)
-/// or the buyer (buying), and sample buyers and growers answer at once.
-/// Deals still land in the real books: a sale or purchase in Khata at
-/// pickup, and the payment when it's confirmed.
+/// The market, as an on-phone demo: sample buyers and growers answer at
+/// once. Deals still land in the real books: a sale or purchase in Khata
+/// at pickup, and the payment when it's confirmed.
+///
+/// Growers only sell: the grower app shows the selling side. The buying
+/// side (offers on growers' listings, wanted posts) is kept for the dealer
+/// app and isn't shown to growers.
 ///
 /// Rules: the grower confirms last, buyers may take part of a listing, and
 /// growers see a buyer's name only once the deal is made.

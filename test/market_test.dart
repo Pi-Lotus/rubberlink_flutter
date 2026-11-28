@@ -244,7 +244,7 @@ void main() {
     expect(market.dealById(id)!.myStars, 5);
   });
 
-  testWidgets('Market page: offers when selling, listings when buying', (
+  testWidgets('Market page: selling only, with offers and wanted posts', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -256,9 +256,10 @@ void main() {
     expect(find.text('Buyer 1 · RSS 4 · 420 kg'), findsOneWidget);
     expect(find.text('Answer the offer'), findsOneWidget);
 
-    await tester.tap(find.text('I’m buying'));
-    await tester.pumpAndSettle();
-    expect(find.text('For sale near you'), findsOneWidget);
-    expect(find.byKey(const Key('sample-SL1')), findsOneWidget);
+    // Growers only sell: no buying side, and the button posts a listing.
+    expect(find.text('I’m buying'), findsNothing);
+    expect(find.text('For sale near you'), findsNothing);
+    expect(find.text('Post listing'), findsOneWidget);
+    expect(find.text('Buyers want'), findsOneWidget);
   });
 }
