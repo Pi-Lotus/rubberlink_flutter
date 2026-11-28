@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "rubberlink-web",
+      "runtimeExecutable": "flutter",
+      "runtimeArgs": ["run", "-d", "web-server", "--web-port", "8642", "--web-hostname", "localhost", "--release"],
+      "port": 8642
+    }
+  ]
+}
