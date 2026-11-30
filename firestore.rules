@@ -28,8 +28,8 @@ service cloud.firestore {
           && resource.data.ownerUid == request.auth.uid;
     }
 
-    // deals/{id}: one buyer's offer on one listing, from offer to deal
-    // made. Only the two sides can see or change it, and only by the
+    // deals/{id}: one buyer's offer on one listing, from offer to paid
+    // and rated. Only the two sides can see or change it, and only by the
     // allowed moves: the seller (grower) confirms last.
     match /deals/{id} {
       allow read: if request.auth != null
@@ -132,7 +132,7 @@ service cloud.firestore {
           && d.productType == o.productType && d.askPrice == o.askPrice
           && d.payment == o.payment
           && d.sellerPlace == o.sellerPlace && d.buyerPlace == o.buyerPlace
-          && d.kg == o.kg && d.pickup == o.pickup
+          && d.kg == o.kg
           && d.createdAt == o.createdAt
           && d.updatedAt == request.time
           && d.messages is list && d.messages.size() <= 80;
@@ -167,7 +167,7 @@ service cloud.firestore {
               && d.price == o.price
               && keys.hasOnly(['status', 'messages', 'updatedAt']))
           // Deal made: the buyer's name and number go to the seller.
-          || (!seller && o.status == 'confirmed' && d.status == 'confirmed'
+          || (!seller && o.status in made() && d.status == o.status
               && d.buyerName == me.name
               && d.buyerPhone == request.auth.token.phone_number
               && keys.hasOnly(['buyerName', 'buyerPhone', 'updatedAt']))
@@ -178,7 +178,59 @@ service cloud.firestore {
               && d.cancelReason is string && d.cancelReason.size() > 0
               && d.cancelReason.size() <= 120
               && keys.hasOnly(['status', 'cancelledBy', 'cancelReason',
-                               'messages', 'updatedAt']));
+                               'messages', 'updatedAt']))
+          // The buyer didn't come: the seller gives one more day.
+          || (seller && o.status == 'confirmed' && d.status == 'confirmed'
+              && d.pickup is timestamp && d.pickup > o.pickup
+              && d.pickup < request.time + duration.value(3, 'd')
+              && keys.hasOnly(['pickup', 'messages', 'updatedAt']))
+          // Buyer weighs at pickup; less than agreed needs a reason.
+          || (!seller && o.status == 'confirmed' && d.status == 'weighing'
+              && d.weighedKg is number && d.weighedKg > 0
+              && d.weighedKg <= o.kg
+              && d.weighReason is string && d.weighReason.size() <= 60
+              && (d.weighedKg == o.kg || d.weighReason.size() > 0)
+              && keys.hasOnly(['status', 'weighedKg', 'weighReason',
+                               'messages', 'updatedAt']))
+          // Seller agrees to the weight (or gives their own): picked up,
+          // and it goes in both Khatas.
+          || (seller && o.status == 'weighing' && d.status == 'pickedUp'
+              && d.weighedKg is number && d.weighedKg > 0
+              && d.weighedKg <= o.kg
+              && keys.hasOnly(['status', 'weighedKg', 'messages',
+                               'updatedAt']))
+          // Buyer pays the whole amount.
+          || (!seller && o.status == 'pickedUp' && d.status == 'paidMarked'
+              && d.paidAmount is number
+              && d.paidAmount >= o.weighedKg * o.price - 1
+              && d.paidAmount <= o.weighedKg * o.price + 1
+              && d.paidMethod is string && d.paidMethod.size() > 0
+              && d.paidMethod.size() <= 30
+              && d.paidRef is string && d.paidRef.size() <= 40
+              && keys.hasOnly(['status', 'paidAmount', 'paidMethod',
+                               'paidRef', 'messages', 'updatedAt']))
+          // Seller got it (paid), or not yet (back to waiting).
+          || (seller && o.status == 'paidMarked'
+              && d.status in ['paid', 'pickedUp']
+              && keys.hasOnly(['status', 'messages', 'updatedAt']))
+          // Once paid, each side rates the other, once.
+          || (o.status == 'paid' && d.status == 'paid'
+              && rated(seller ? 'ratingBySeller' : 'ratingByBuyer'));
+    }
+
+    function made() {
+      return ['confirmed', 'weighing', 'pickedUp', 'paidMarked', 'paid'];
+    }
+
+    // Stars 1 to 5 and up to 5 short tags, given once.
+    function rated(field) {
+      let d = request.resource.data;
+      let r = d[field];
+      return !resource.data.keys().hasAny([field])
+          && d.diff(resource.data).affectedKeys().hasOnly([field, 'updatedAt'])
+          && r.keys().hasOnly(['stars', 'tags'])
+          && r.stars is int && r.stars >= 1 && r.stars <= 5
+          && r.tags is list && r.tags.size() <= 5;
     }
   }
 }

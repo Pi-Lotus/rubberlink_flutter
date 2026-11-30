@@ -5,8 +5,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/formatters.dart';
+import '../core/storage/app_storage.dart';
+import '../models/sell_listing.dart';
 import 'account_service.dart';
+import 'grower_inventory_service.dart';
+import 'market_service.dart';
 import 'online_listings.dart';
+import 'purchase_service.dart';
+import 'sales_service.dart';
 
 /// Where an online deal stands. The seller (grower) confirms last.
 enum OnlineDealStatus {
@@ -19,10 +25,38 @@ enum OnlineDealStatus {
   /// The buyer took the seller's price; the seller confirms.
   agreed,
 
-  /// Deal made: names and numbers are shared.
+  /// Deal made: names and numbers are shared; waiting for pickup.
   confirmed,
 
+  /// The buyer weighed at pickup; the seller checks the weight.
+  weighing,
+
+  /// Picked up and in both Khatas; waiting for payment.
+  pickedUp,
+
+  /// The buyer says they paid; the seller checks.
+  paidMarked,
+
+  /// Paid and done (then each side rates the other).
+  paid,
+
   cancelled,
+}
+
+/// Stars (1–5) and tags one side gave the other.
+class OnlineRating {
+  final int stars;
+  final List<String> tags;
+
+  const OnlineRating(this.stars, this.tags);
+
+  static OnlineRating? fromMap(Object? v) {
+    if (v is! Map || v['stars'] is! int) return null;
+    return OnlineRating(
+      v['stars'] as int,
+      ((v['tags'] as List?) ?? const []).whereType<String>().toList(),
+    );
+  }
 }
 
 /// A line in the deal: an offer card when [price] is set.
@@ -80,6 +114,18 @@ class OnlineDeal {
   final String? cancelReason;
   final DateTime createdAt;
 
+  /// At pickup: the weight and, when less than agreed, why.
+  final double? weighedKg;
+  final String? weighReason;
+
+  /// What the buyer says they paid.
+  final double? paidAmount;
+  final String? paidMethod;
+  final String? paidRef;
+
+  final OnlineRating? ratingBySeller;
+  final OnlineRating? ratingByBuyer;
+
   const OnlineDeal({
     required this.id,
     required this.listingId,
@@ -103,15 +149,39 @@ class OnlineDeal {
     this.cancelledBy,
     this.cancelReason,
     required this.createdAt,
+    this.weighedKg,
+    this.weighReason,
+    this.paidAmount,
+    this.paidMethod,
+    this.paidRef,
+    this.ratingBySeller,
+    this.ratingByBuyer,
   });
 
   /// Short number to talk about it: RL-3F9A2C.
   String get number =>
       'RL-${(id.length > 6 ? id.substring(0, 6) : id).toUpperCase()}';
 
-  bool get isMade => status == OnlineDealStatus.confirmed;
-  bool get isOpen => status != OnlineDealStatus.cancelled;
-  double get total => price * kg;
+  /// Made: confirmed or later, and not cancelled.
+  bool get isMade =>
+      status.index >= OnlineDealStatus.confirmed.index &&
+      status != OnlineDealStatus.cancelled;
+
+  /// Still going: not cancelled and not paid.
+  bool get isOpen =>
+      status != OnlineDealStatus.cancelled && status != OnlineDealStatus.paid;
+
+  /// Can be cancelled: anything before pickup.
+  bool get canCancel => status.index <= OnlineDealStatus.confirmed.index;
+
+  /// Picked up: in both Khatas.
+  bool get isPickedUp =>
+      status.index >= OnlineDealStatus.pickedUp.index &&
+      status != OnlineDealStatus.cancelled;
+
+  /// The kg that goes in Khata: the weighed kg, else the deal kg.
+  double get finalKg => weighedKg ?? kg;
+  double get total => price * finalKg;
 
   /// Reads a saved deal; null when something needed is missing.
   static OnlineDeal? fromMap(String id, Map<String, dynamic> j) {
@@ -172,9 +242,18 @@ class OnlineDeal {
       cancelledBy: j['cancelledBy'] as String?,
       cancelReason: j['cancelReason'] as String?,
       createdAt: _date(j['createdAt']) ?? DateTime.now(),
+      weighedKg: _double(j['weighedKg']),
+      weighReason: j['weighReason'] as String?,
+      paidAmount: _double(j['paidAmount']),
+      paidMethod: j['paidMethod'] as String?,
+      paidRef: j['paidRef'] as String?,
+      ratingBySeller: OnlineRating.fromMap(j['ratingBySeller']),
+      ratingByBuyer: OnlineRating.fromMap(j['ratingByBuyer']),
     );
   }
 }
+
+double? _double(Object? v) => v is num ? v.toDouble() : null;
 
 /// Deals with real people on RubberLink. Growers sell; dealers buy (and
 /// sell too). The rules are the demo's: the seller confirms last, a buyer
@@ -232,10 +311,16 @@ abstract class OnlineDeals extends ChangeNotifier {
   /// Something waits on me.
   bool get needsMe => deals.any((d) => myTurn(d) != null);
 
-  /// My open offer on a listing, if I already made one.
+  /// My offer on a listing that's still before pickup, if any (one at a
+  /// time; after pickup I can offer for more of what's left).
   OnlineDeal? myOpenDealOn(String listingId) {
     for (final d in deals) {
-      if (d.listingId == listingId && !amSeller(d) && d.isOpen) return d;
+      if (d.listingId == listingId &&
+          !amSeller(d) &&
+          d.canCancel &&
+          d.status != OnlineDealStatus.cancelled) {
+        return d;
+      }
     }
     return null;
   }
@@ -247,9 +332,22 @@ abstract class OnlineDeals extends ChangeNotifier {
       OnlineDealStatus.offered => s ? 'Answer the offer' : null,
       OnlineDealStatus.countered => s ? null : 'Answer the counter',
       OnlineDealStatus.agreed => s ? 'Confirm the deal' : null,
-      _ => null,
+      OnlineDealStatus.confirmed => s ? null : 'Weigh at pickup',
+      OnlineDealStatus.weighing => s ? 'Check the weight' : null,
+      OnlineDealStatus.pickedUp => s ? null : 'Pay the seller',
+      OnlineDealStatus.paidMarked => s ? 'Check the payment' : null,
+      OnlineDealStatus.paid =>
+        (s ? d.ratingBySeller : d.ratingByBuyer) == null
+            ? 'Rate the deal'
+            : null,
+      OnlineDealStatus.cancelled => null,
     };
   }
+
+  /// The buyer didn't come by the pickup day.
+  bool isNoShow(OnlineDeal d, [DateTime? now]) =>
+      d.status == OnlineDealStatus.confirmed &&
+      _day(now ?? DateTime.now()).isAfter(_day(d.pickup));
 
   /// One line on where it stands.
   String statusLine(OnlineDeal d) {
@@ -262,7 +360,17 @@ abstract class OnlineDeals extends ChangeNotifier {
       OnlineDealStatus.agreed =>
         s ? 'Buyer agreed · confirm it' : 'Waiting for them to confirm',
       OnlineDealStatus.confirmed =>
-        'Deal made · pickup ${formatShortDate(d.pickup)}',
+        'Deal made · pickup ${formatShortDate(d.pickup)}'
+            '${isNoShow(d) ? ' · ${s ? 'buyer didn’t come' : 'late'}' : ''}',
+      OnlineDealStatus.weighing =>
+        s
+            ? 'Buyer weighed ${formatKg(d.finalKg)}'
+            : 'Waiting for them to check the weight',
+      OnlineDealStatus.pickedUp =>
+        s ? 'Picked up · waiting for payment' : 'Picked up · to pay',
+      OnlineDealStatus.paidMarked =>
+        s ? 'Buyer says paid' : 'Waiting for them to confirm payment',
+      OnlineDealStatus.paid => myTurn(d) == null ? 'Done' : 'Paid · rate it',
       OnlineDealStatus.cancelled =>
         d.cancelledBy == myUid ? 'You cancelled' : 'They cancelled',
     };
@@ -423,7 +531,12 @@ abstract class OnlineDeals extends ChangeNotifier {
   Future<void> cancel(String id, String reason) async {
     _me();
     final d = _need(id);
-    if (!d.isOpen) throw StateError('It’s cancelled already.');
+    if (d.status == OnlineDealStatus.cancelled) {
+      throw StateError('It’s cancelled already.');
+    }
+    if (!d.canCancel) {
+      throw StateError('It’s picked up already, so it can’t be cancelled.');
+    }
     final r = reason.trim();
     if (r.isEmpty) throw StateError('Pick a reason.');
     await change(id, {
@@ -439,6 +552,307 @@ abstract class OnlineDeals extends ChangeNotifier {
     final a = AccountService.instance.account;
     if (a == null || amSeller(d) || !d.isMade || d.buyerName != null) return;
     await change(d.id, {'buyerName': a.name, 'buyerPhone': '+91${a.phone}'});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pickup, payment, rating
+
+  void _turn(OnlineDeal d, OnlineDealStatus s, {required bool seller}) {
+    if (d.status != s || amSeller(d) != seller) {
+      throw StateError('It’s not your turn.');
+    }
+  }
+
+  /// The buyer didn't come: the seller gives one more day.
+  Future<void> oneMoreDay(String id) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.confirmed, seller: true);
+    if (!isNoShow(d)) throw StateError('The pickup day hasn’t passed yet.');
+    final day = _day(DateTime.now()).add(const Duration(days: 1));
+    await change(id, {
+      'pickup': day,
+    }, message: _line(true, 'Please pick up by ${formatShortDate(day)}.'));
+  }
+
+  /// The buyer weighs at pickup. Less than agreed needs a reason; the
+  /// seller then checks it.
+  Future<void> weigh(String id, double kg, {String? reason}) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.confirmed, seller: false);
+    if (kg <= 0 || kg > d.kg + 0.001) {
+      throw StateError('Enter up to the ${formatKg(d.kg)} agreed.');
+    }
+    final less = d.kg - kg > 0.001;
+    final why = (reason ?? '').trim();
+    if (less && why.isEmpty) throw StateError('Pick why the weight is less.');
+    await change(
+      id,
+      {
+        'status': OnlineDealStatus.weighing.name,
+        'weighedKg': less ? kg : d.kg,
+        'weighReason': less ? why : '',
+      },
+      message: _line(
+        false,
+        less
+            ? 'Weighed ${formatKg(kg)} (${formatKg(d.kg - kg)} less · '
+                  '${why.toLowerCase()}). New total '
+                  '${formatRupees(kg * d.price)}.'
+            : 'Weighed ${formatKg(d.kg)}, as agreed.',
+      ),
+    );
+  }
+
+  /// The seller agrees to the weight (or gives their own, up to the deal
+  /// kg): picked up. It goes in both Khatas.
+  Future<void> agreeWeight(String id, {double? ownKg}) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.weighing, seller: true);
+    final kg = ownKg ?? d.finalKg;
+    if (kg <= 0 || kg > d.kg + 0.001) {
+      throw StateError('Enter up to the ${formatKg(d.kg)} agreed.');
+    }
+    // Check My Listings can take the sale before telling the buyer.
+    final l = _myListing(d);
+    if (l == null || l.status != ListingStatus.active) {
+      throw StateError(
+        'This listing was closed in My Listings, so it can’t be sold here.',
+      );
+    }
+    if (kg > l.listedQuantity + 0.001) {
+      throw StateError('Only ${formatKg(l.listedQuantity)} is listed now.');
+    }
+    await change(
+      id,
+      {'status': OnlineDealStatus.pickedUp.name, 'weighedKg': kg},
+      message: _line(
+        true,
+        ownKg == null
+            ? 'Agreed ${formatKg(kg)}. Total ${formatRupees(kg * d.price)}.'
+            : 'My scale says ${formatKg(kg)}. Total '
+                  '${formatRupees(kg * d.price)}.',
+      ),
+    );
+    syncBooks();
+  }
+
+  /// The buyer pays the whole amount and says how.
+  Future<void> markPaid(String id, String method, {String? ref}) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.pickedUp, seller: false);
+    final r = (ref ?? '').trim();
+    final amount = (d.total * 100).roundToDouble() / 100;
+    await change(
+      id,
+      {
+        'status': OnlineDealStatus.paidMarked.name,
+        'paidAmount': amount,
+        'paidMethod': method,
+        'paidRef': r.length > 40 ? r.substring(0, 40) : r,
+      },
+      message: _line(
+        false,
+        'Paid ${formatRupees(amount)} by $method'
+        '${r.isEmpty ? '' : ' · ref $r'}.',
+      ),
+    );
+  }
+
+  /// The seller got the money: paid, and it goes in both cashbooks.
+  Future<void> gotPayment(String id) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.paidMarked, seller: true);
+    await change(id, {
+      'status': OnlineDealStatus.paid.name,
+    }, message: _line(true, 'Got it, thank you.'));
+    syncBooks();
+  }
+
+  /// The seller hasn't got it yet: back to waiting for payment.
+  Future<void> notReceived(String id) async {
+    _me();
+    final d = _need(id);
+    _turn(d, OnlineDealStatus.paidMarked, seller: true);
+    await change(id, {
+      'status': OnlineDealStatus.pickedUp.name,
+    }, message: _line(true, 'The money hasn’t come yet. Please check.'));
+  }
+
+  /// Once paid: stars (1–5) and tags for the other side, once.
+  Future<void> rate(String id, int stars, List<String> tags) async {
+    _me();
+    final d = _need(id);
+    if (d.status != OnlineDealStatus.paid) {
+      throw StateError('Rate it once it’s paid.');
+    }
+    final s = amSeller(d);
+    if ((s ? d.ratingBySeller : d.ratingByBuyer) != null) {
+      throw StateError('You rated it already.');
+    }
+    if (stars < 1 || stars > 5) throw StateError('Pick 1 to 5 stars.');
+    await change(id, {
+      s ? 'ratingBySeller' : 'ratingByBuyer': {
+        'stars': stars,
+        'tags': tags.take(5).toList(),
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Khata
+
+  /// Why a picked-up deal isn't in this phone's books yet, by deal id.
+  final Map<String, String> bookingProblems = {};
+
+  /// True when the books loaded on this phone are the signed-in number's,
+  /// so a deal is booked to the right person.
+  @protected
+  bool get booksAreMine {
+    final a = AccountService.instance.account;
+    if (a == null || !AccountService.instance.signedIn || myUid == null) {
+      return false;
+    }
+    final owner = AppStorage.instance.owner;
+    return owner == null || owner == a.phone;
+  }
+
+  /// False while a change of mine to the deal waits for the server.
+  @protected
+  bool isSettled(String id) => true;
+
+  /// The local sale or purchase id for a deal already booked here.
+  String? bookedAs(String dealId) =>
+      MarketService.instance.onlineBooked[dealId];
+
+  /// My listing a deal is on, following any listing made for what was left
+  /// after a part sale.
+  SellListing? _myListing(OnlineDeal d) {
+    final prefix = '${d.sellerUid}_';
+    if (!d.listingId.startsWith(prefix)) return null;
+    var id = d.listingId.substring(prefix.length);
+    final relisted = MarketService.instance.onlineRelisted;
+    for (var i = 0; i < 20; i++) {
+      final l = GrowerInventoryService.instance.listingById(id);
+      if (l != null && l.status == ListingStatus.active) return l;
+      final next = relisted[id];
+      if (next == null) return l;
+      id = next;
+    }
+    return null;
+  }
+
+  /// Puts picked-up deals in this phone's Khata (a sale for the seller, a
+  /// purchase and My Stock for the buyer), and payments once paid. Each
+  /// only once. A part sale leaves the rest listed.
+  void syncBooks() {
+    if (!booksAreMine) return;
+    final market = MarketService.instance;
+    var changed = false;
+    for (final d in deals) {
+      if (!d.isPickedUp || !isSettled(d.id)) continue;
+      final seller = amSeller(d);
+      final within7 = d.payment == PaymentTiming.within7Days.label;
+      try {
+        if (!market.onlineBooked.containsKey(d.id)) {
+          if (seller) {
+            final l = _myListing(d);
+            if (l == null || l.status != ListingStatus.active) {
+              throw StateError(
+                'Not in Khata: the listing was closed in My Listings.',
+              );
+            }
+            final listed = l.listedQuantity;
+            final sale = SalesService.instance.recordListingSale(
+              listingId: l.listingId,
+              buyer: d.buyerName ?? otherName(d),
+              kg: d.finalKg,
+              rate: d.price,
+              dueInDays: within7 ? 7 : 0,
+            );
+            market.onlineBooked[d.id] = sale.id;
+            _relistRest(l, listed - d.kg);
+          } else {
+            final p = PurchaseService.instance.recordPurchase(
+              seller: d.sellerName ?? otherName(d),
+              productType: d.productType,
+              kg: d.finalKg,
+              rate: d.price,
+              dueInDays: within7 ? 7 : 0,
+              addToStock: true,
+            );
+            market.onlineBooked[d.id] = p.id;
+          }
+          changed = true;
+        }
+        final booked = market.onlineBooked[d.id]!;
+        if (d.status == OnlineDealStatus.paid &&
+            !market.onlinePaid.contains(d.id)) {
+          final method = d.paidMethod ?? 'UPI';
+          final amount = d.paidAmount ?? d.total;
+          if (seller) {
+            final due = SalesService.instance.sales
+                .firstWhere((s) => s.id == booked)
+                .due;
+            if (due > 0.005) {
+              SalesService.instance.addPayment(
+                booked,
+                amount: amount < due ? amount : due,
+                method: method,
+              );
+            }
+          } else {
+            final owed = PurchaseService.instance.purchases
+                .firstWhere((p) => p.id == booked)
+                .owed;
+            if (owed > 0.005) {
+              PurchaseService.instance.pay(
+                booked,
+                amount: amount < owed ? amount : owed,
+                method: method,
+              );
+            }
+          }
+          market.onlinePaid.add(d.id);
+          changed = true;
+        }
+        changed = bookingProblems.remove(d.id) != null || changed;
+      } on StateError catch (e) {
+        if (bookingProblems[d.id] != e.message) {
+          bookingProblems[d.id] = e.message;
+          changed = true;
+        }
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// After a part sale, what's left stays listed (and online).
+  void _relistRest(SellListing sold, double rest) {
+    if (rest < 0.5) return;
+    final inv = GrowerInventoryService.instance;
+    final id = inv.generateListingId();
+    try {
+      inv.addListing(
+        SellListing(
+          listingId: id,
+          source: sold.source,
+          stockId: sold.stockId,
+          productType: sold.productType,
+          listedQuantity: rest,
+          askingPrice: sold.askingPrice,
+          listedAt: sold.listedAt,
+          terms: sold.terms,
+        ),
+      );
+      MarketService.instance.onlineRelisted[sold.listingId] = id;
+    } on StateError catch (e) {
+      debugPrint('What was left wasn’t listed again: ${e.message}');
+    }
   }
 }
 
@@ -469,6 +883,20 @@ class NoOnlineDeals extends OnlineDeals {
 class FirebaseOnlineDeals extends OnlineDeals {
   FirebaseOnlineDeals() {
     _authSub = _auth.authStateChanges().listen(_watch);
+    // Another number's books loaded: book its picked-up deals (after the
+    // books have switched).
+    AccountService.instance.addListener(_accountChanged);
+  }
+
+  void _accountChanged() => scheduleMicrotask(syncBooks);
+
+  /// The signed-in phone number is this account's too.
+  @override
+  bool get booksAreMine {
+    final a = AccountService.instance.account;
+    return super.booksAreMine &&
+        a != null &&
+        _auth.currentUser?.phoneNumber == '+91${a.phone}';
   }
 
   final _auth = FirebaseAuth.instance;
@@ -482,6 +910,13 @@ class FirebaseOnlineDeals extends OnlineDeals {
 
   /// Deals I already shared my name on (so it's sent once).
   final Set<String> _shared = {};
+
+  /// Deals with a change of mine the server hasn't taken yet.
+  final Set<String> _pending = {};
+
+  /// Only what the server took goes in Khata.
+  @override
+  bool isSettled(String id) => !_pending.contains(id);
 
   @override
   bool get isOnline => true;
@@ -503,6 +938,12 @@ class FirebaseOnlineDeals extends OnlineDeals {
     _sub = _col.where('parties', arrayContains: user.uid).snapshots().listen((
       snap,
     ) {
+      _pending
+        ..clear()
+        ..addAll([
+          for (final doc in snap.docs)
+            if (doc.metadata.hasPendingWrites) doc.id,
+        ]);
       _deals = [
         for (final doc in snap.docs) ?OnlineDeal.fromMap(doc.id, doc.data()),
       ];
@@ -515,6 +956,7 @@ class FirebaseOnlineDeals extends OnlineDeals {
           }
         }
       }
+      syncBooks(); // picked up or paid: into this phone's Khata
     }, onError: (Object e) => debugPrint('Deals not loaded: $e'));
   }
 
@@ -566,6 +1008,7 @@ class FirebaseOnlineDeals extends OnlineDeals {
 
   @override
   void dispose() {
+    AccountService.instance.removeListener(_accountChanged);
     _authSub?.cancel();
     _sub?.cancel();
     super.dispose();

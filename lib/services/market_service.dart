@@ -239,6 +239,13 @@ class MarketService {
   int _lastWanted = 0;
   int _nextBuyer = 0;
 
+  /// Online deals already in this phone's books: deal id → sale or
+  /// purchase id. Paid: payments already recorded. Relisted: a listing
+  /// sold in part → the listing for what's left.
+  final Map<String, String> onlineBooked = {};
+  final Set<String> onlinePaid = {};
+  final Map<String, String> onlineRelisted = {};
+
   // ---------------------------------------------------------------------------
   // Saving
 
@@ -251,6 +258,9 @@ class MarketService {
     'lastDeal': _lastDeal,
     'lastWanted': _lastWanted,
     'nextBuyer': _nextBuyer,
+    'onlineBooked': Map<String, String>.of(onlineBooked),
+    'onlinePaid': onlinePaid.toList(),
+    'onlineRelisted': Map<String, String>.of(onlineRelisted),
   };
 
   void importState(Json j) {
@@ -270,6 +280,20 @@ class MarketService {
     _lastDeal = readInt(j['lastDeal']);
     _lastWanted = readInt(j['lastWanted']);
     _nextBuyer = readInt(j['nextBuyer']);
+    for (final (key, into) in [
+      ('onlineBooked', onlineBooked),
+      ('onlineRelisted', onlineRelisted),
+    ]) {
+      final m = j[key];
+      if (m is Map) {
+        for (final e in m.entries) {
+          if (e.key is String && e.value is String) {
+            into[e.key as String] = e.value as String;
+          }
+        }
+      }
+    }
+    onlinePaid.addAll(readStrings(j['onlinePaid']));
   }
 
   void clearAll() {
@@ -281,6 +305,9 @@ class MarketService {
     _lastDeal = 0;
     _lastWanted = 0;
     _nextBuyer = 0;
+    onlineBooked.clear();
+    onlinePaid.clear();
+    onlineRelisted.clear();
   }
 
   // ---------------------------------------------------------------------------

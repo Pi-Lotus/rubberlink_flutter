@@ -286,6 +286,54 @@ class _OnlineDealPageState extends State<OnlineDealPage> {
     await _run(() => online.cancel(d.id, reason), 'Deal cancelled');
   }
 
+  Future<void> _weigh(OnlineDeal d) async {
+    final r = await showWeighSheet(context, agreedKg: d.kg, askReason: true);
+    if (r == null || !mounted) return;
+    await _run(
+      () => online.weigh(d.id, r.$1, reason: r.$2),
+      'Sent · they check the weight',
+    );
+  }
+
+  Future<void> _ownWeight(OnlineDeal d) async {
+    final r = await showWeighSheet(
+      context,
+      agreedKg: d.kg,
+      askReason: false,
+      title: 'Your weight',
+    );
+    if (r == null || !mounted) return;
+    await _run(
+      () => online.agreeWeight(d.id, ownKg: r.$1),
+      'Picked up · added to Khata',
+    );
+  }
+
+  Future<void> _pay(OnlineDeal d) async {
+    final r = await showPaySheet(context, owed: d.total);
+    if (r == null || !mounted) return;
+    final (amount, method, ref) = r;
+    if (amount < d.total - 1) {
+      _snack('Pay the whole ${formatRupees(d.total)} here.');
+      return;
+    }
+    await _run(
+      () => online.markPaid(d.id, method, ref: ref),
+      'Sent · they confirm they got it',
+    );
+  }
+
+  Future<void> _rate(OnlineDeal d) async {
+    final seller = online.amSeller(d);
+    final r = await showRateSheet(
+      context,
+      who: online.otherName(d),
+      tags: seller ? MarketService.buyerTags : MarketService.growerTags,
+    );
+    if (r == null || !mounted) return;
+    await _run(() => online.rate(d.id, r.$1, r.$2), 'Thanks for rating');
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: online,
@@ -395,9 +443,25 @@ class _OnlineDealPageState extends State<OnlineDealPage> {
               ),
               _kv('Pickup', formatDate(d.pickup)),
               if (d.payment.isNotEmpty) _kv('Payment', d.payment),
+              if (d.weighedKg != null)
+                _kv(
+                  'Weighed',
+                  '${formatKg(d.weighedKg!)}'
+                      '${(d.weighReason ?? '').isEmpty ? '' : ' · ${d.weighReason}'}',
+                ),
+              if (d.paidAmount != null &&
+                  d.status.index >= OnlineDealStatus.paidMarked.index)
+                _kv(
+                  'Paid',
+                  '${formatRupees(d.paidAmount!)} · ${d.paidMethod ?? ''}'
+                      '${(d.paidRef ?? '').isEmpty ? '' : ' · ${d.paidRef}'}',
+                ),
+              if ((seller ? d.ratingByBuyer : d.ratingBySeller) case final r?)
+                _kv('They rated you', '${'★' * r.stars}${'☆' * (5 - r.stars)}'),
             ],
           ),
         ),
+        if (d.isPickedUp) _khataLine(d, seller),
         if (!d.isMade && d.status != OnlineDealStatus.cancelled)
           const Padding(
             padding: EdgeInsets.fromLTRB(2, 8, 2, 0),
@@ -406,13 +470,16 @@ class _OnlineDealPageState extends State<OnlineDealPage> {
               style: TextStyle(fontSize: 12, color: _muted),
             ),
           ),
-        if (d.isMade)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(2, 8, 2, 0),
+        if (d.status == OnlineDealStatus.confirmed)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
             child: Text(
-              'Weighing, pickup and payment come in the next update. For '
-              'now, call each other to arrange it.',
-              style: TextStyle(fontSize: 12, color: _muted),
+              seller
+                  ? 'The buyer weighs at pickup; you check the weight. Then '
+                        'it goes in your Khata.'
+                  : 'Weigh at pickup. Once they agree the weight, it goes in '
+                        'your Khata and My Stock.',
+              style: const TextStyle(fontSize: 12, color: _muted),
             ),
           ),
         const SizedBox(height: 14),
@@ -423,6 +490,49 @@ class _OnlineDealPageState extends State<OnlineDealPage> {
         const SizedBox(height: 8),
         for (final m in d.messages) _bubble(m, mine: m.bySeller == seller),
       ],
+    );
+  }
+
+  /// In my Khata (or why not yet).
+  Widget _khataLine(OnlineDeal d, bool seller) {
+    final problem = online.bookingProblems[d.id];
+    final booked = online.bookedAs(d.id) != null;
+    final text =
+        problem ??
+        (booked
+            ? seller
+                  ? 'In your Khata sales${d.status == OnlineDealStatus.paid ? ' · paid' : ''}.'
+                  : 'In your Khata purchases and My Stock'
+                        '${d.status == OnlineDealStatus.paid ? ' · paid' : ''}.'
+            : 'Adding to your Khata…');
+    return Container(
+      key: const Key('online-deal-khata'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: problem != null ? const Color(0xFFF8E9E6) : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _line),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            problem != null ? Icons.error_outline : Icons.menu_book_outlined,
+            size: 18,
+            color: problem != null ? _red : _green,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 13,
+                color: problem != null ? _red : null,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -496,9 +606,72 @@ class _OnlineDealPageState extends State<OnlineDealPage> {
             filled: true,
           ),
         );
+      case OnlineDealStatus.confirmed when !seller:
+        buttons.add(
+          _button(
+            'Weigh at pickup',
+            'deal-online-weigh',
+            () => _weigh(d),
+            filled: true,
+          ),
+        );
+      case OnlineDealStatus.confirmed when seller && online.isNoShow(d):
+        buttons.add(
+          _button(
+            'Give one more day',
+            'deal-online-more-day',
+            () => _run(() => online.oneMoreDay(d.id), 'Pickup moved'),
+          ),
+        );
+      case OnlineDealStatus.weighing when seller:
+        buttons.addAll([
+          _button('My weight', 'deal-online-own-weight', () => _ownWeight(d)),
+          _button(
+            'Agree ${formatKg(d.finalKg)}',
+            'deal-online-agree-weight',
+            () => _run(
+              () => online.agreeWeight(d.id),
+              'Picked up · added to Khata',
+            ),
+            filled: true,
+          ),
+        ]);
+      case OnlineDealStatus.pickedUp when !seller:
+        buttons.add(
+          _button(
+            'Pay ${formatRupees(d.total)}',
+            'deal-online-pay',
+            () => _pay(d),
+            filled: true,
+          ),
+        );
+      case OnlineDealStatus.paidMarked when seller:
+        buttons.addAll([
+          _button(
+            'Not received',
+            'deal-online-not-received',
+            () => _run(() => online.notReceived(d.id), 'Sent'),
+          ),
+          _button(
+            'Got it',
+            'deal-online-got-paid',
+            () =>
+                _run(() => online.gotPayment(d.id), 'Paid · in your cashbook'),
+            filled: true,
+          ),
+        ]);
+      case OnlineDealStatus.paid when online.myTurn(d) != null:
+        buttons.add(
+          _button(
+            'Rate the deal',
+            'deal-online-rate',
+            () => _rate(d),
+            filled: true,
+          ),
+        );
       default:
     }
-    final canCancel = d.isOpen;
+    final canCancel = d.canCancel;
     if (buttons.isEmpty && !canCancel) return null;
     return SafeArea(
       child: Padding(
