@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/account_service.dart';
 import '../../services/market_service.dart';
+import '../../services/online_deals.dart';
 import '../../widgets/express_logo.dart';
 import '../../widgets/market_rates_strip.dart';
 import '../../widgets/square_tile.dart';
@@ -34,10 +35,28 @@ class _DealerHomePageState extends State<DealerHomePage> {
     if (mounted) setState(() {});
   }
 
-  /// A deal waits on me, buying or selling (answer, weigh, pay, rate…).
+  /// A deal waits on me, buying or selling (answer, weigh, pay, rate…),
+  /// demo or real.
   bool get _marketNeedsMe {
     final market = MarketService.instance;
-    return market.deals.any((d) => market.myTurn(d) != null);
+    return market.deals.any((d) => market.myTurn(d) != null) ||
+        OnlineDeals.current.needsMe;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    OnlineDeals.current.addListener(_refresh); // a real offer: the dot shows
+  }
+
+  @override
+  void dispose() {
+    OnlineDeals.current.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
   }
 
   @override

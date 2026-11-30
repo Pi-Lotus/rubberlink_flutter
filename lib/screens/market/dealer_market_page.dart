@@ -4,11 +4,13 @@ import '../../core/formatters.dart';
 import '../../models/market.dart';
 import '../../services/account_service.dart';
 import '../../services/market_service.dart';
+import '../../services/online_deals.dart';
 import '../../services/online_listings.dart';
 import '../../widgets/sheet_widgets.dart';
 import 'deal_page.dart';
 import 'market_page.dart';
 import 'market_sheets.dart';
+import 'online_deal_page.dart';
 
 const _green = Color(0xFF1F6B45);
 const _red = Color(0xFFB5473A);
@@ -34,15 +36,20 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
   final online = OnlineListings.current;
   String? grade; // grade filter, null = all
 
+  final onlineDeals = OnlineDeals.current;
+
   @override
   void initState() {
     super.initState();
-    online.addListener(_refresh); // new listings show up live
+    // New listings and the other side's answers show up live.
+    online.addListener(_refresh);
+    onlineDeals.addListener(_refresh);
   }
 
   @override
   void dispose() {
     online.removeListener(_refresh);
+    onlineDeals.removeListener(_refresh);
     super.dispose();
   }
 
@@ -60,7 +67,10 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
 
   /// Something on that side waits on me.
   bool _needsMe(MarketSide s) =>
-      market.dealsFor(s).any((d) => market.myTurn(d) != null);
+      market.dealsFor(s).any((d) => market.myTurn(d) != null) ||
+      (s == MarketSide.buying ? onlineDeals.buying() : onlineDeals.selling()).any(
+        (d) => onlineDeals.myTurn(d) != null,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -195,9 +205,17 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
         .where((l) => grade == null || l.productType == grade)
         .toList();
     final now = DateTime.now();
+    final realDeals = onlineDeals.buying();
     return [
+      if (realDeals.isNotEmpty) ...[
+        _heading('Your offers on RubberLink'),
+        OnlineDealList(
+          deals: realDeals,
+          onTap: (d) => _push(OnlineDealPage(dealId: d.id)),
+        ),
+      ],
       if (open.isNotEmpty) ...[
-        _heading('Your deals'),
+        _heading(online.isOnline ? 'Your demo deals' : 'Your deals'),
         _list([for (final d in open) _dealRow(d)]),
       ],
       if (online.isOnline) ...[
@@ -583,8 +601,8 @@ String _daysText(int days) => days <= 0
     ? '1 day left'
     : '$days days left';
 
-/// A real listing from someone on RubberLink, as a buyer sees it. Offers
-/// come in the next step; for now it shows what's for sale.
+/// A real listing from someone on RubberLink, as a buyer sees it, with
+/// Make offer (or Open your offer when there's one already).
 class OnlineListingPage extends StatelessWidget {
   final String listingId;
 
@@ -594,7 +612,7 @@ class OnlineListingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final online = OnlineListings.current;
     return ListenableBuilder(
-      listenable: online,
+      listenable: Listenable.merge([online, OnlineDeals.current]),
       builder: (context, _) {
         final l = online.byId(listingId);
         return Scaffold(
@@ -715,14 +733,36 @@ class OnlineListingPage extends StatelessWidget {
           style: TextStyle(fontSize: 12, color: _muted),
         ),
         const SizedBox(height: 16),
-        const FilledButton(
-          key: Key('online-make-offer'),
-          onPressed: null,
-          style: ButtonStyle(
-            minimumSize: WidgetStatePropertyAll(Size(0, 50)),
-            shape: WidgetStatePropertyAll(StadiumBorder()),
-          ),
-          child: Text('Make offer · coming next'),
+        Builder(
+          builder: (context) {
+            final mine = OnlineDeals.current.myOpenDealOn(l.id);
+            return FilledButton(
+              key: const Key('online-make-offer'),
+              onPressed: () async {
+                if (mine != null) {
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => OnlineDealPage(dealId: mine.id),
+                    ),
+                  );
+                  return;
+                }
+                final id = await showOnlineOfferSheet(context, l);
+                if (id == null || !context.mounted) return;
+                Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(builder: (_) => OnlineDealPage(dealId: id)),
+                );
+              },
+              style: FilledButton.styleFrom(
+                backgroundColor: _green,
+                minimumSize: const Size(0, 50),
+                shape: const StadiumBorder(),
+              ),
+              child: Text(mine != null ? 'Open your offer' : 'Make offer'),
+            );
+          },
         ),
       ],
     );

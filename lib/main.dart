@@ -7,6 +7,7 @@ import 'screens/account/signup_page.dart';
 import 'screens/dealer/dealer_home_page.dart';
 import 'screens/grower/grower_home_page.dart';
 import 'services/account_service.dart';
+import 'services/online_deals.dart';
 import 'services/online_listings.dart';
 import 'services/phone_sign_in.dart';
 
@@ -35,6 +36,8 @@ Future<void> startFirebase() async {
     PhoneSignIn.current = online;
     // Account changes (place, show number, role) are saved online too.
     AccountService.onChanged = online.saveAccount;
+    // Offers and deals with real people, live.
+    OnlineDeals.current = FirebaseOnlineDeals();
     // Market listings: mine go online, others' show to buyers live.
     OnlineListings.current = FirebaseOnlineListings();
   } catch (e) {

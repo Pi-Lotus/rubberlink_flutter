@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../models/market.dart';
 import '../../services/market_service.dart';
+import '../../services/online_deals.dart';
 import '../../services/purchase_service.dart';
 import '../../services/sales_service.dart';
 import '../../widgets/sheet_widgets.dart';
 import '../grower/post_listing_sheet.dart';
 import 'deal_page.dart';
 import 'market_sheets.dart';
+import 'online_deal_page.dart';
 
 const _green = Color(0xFF1F6B45);
 const _red = Color(0xFFB5473A);
@@ -108,11 +110,23 @@ class SellingView extends StatefulWidget {
 
 class _SellingViewState extends State<SellingView> {
   final market = MarketService.instance;
+  final online = OnlineDeals.current;
 
   @override
   void initState() {
     super.initState();
     market.receiveSampleOffers(toDealer: widget.forDealer);
+    online.addListener(_refresh); // real offers come in live
+  }
+
+  @override
+  void dispose() {
+    online.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _push(Widget page) async {
@@ -141,10 +155,26 @@ class _SellingViewState extends State<SellingView> {
         .where((l) => market.openDealForListing(l.listingId) == null)
         .toList();
     final dealer = widget.forDealer;
+    final real = online.selling();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('Offers and deals'),
+        if (online.isOnline) ...[
+          _heading('Offers on RubberLink'),
+          if (real.isEmpty)
+            _note(
+              'No offers yet. Your listings are online: dealers send offers '
+              'here.',
+            )
+          else
+            OnlineDealList(
+              deals: real,
+              onTap: (d) => _push(OnlineDealPage(dealId: d.id)),
+            ),
+        ],
+        _heading(
+          online.isOnline ? 'Demo offers and deals' : 'Offers and deals',
+        ),
         if (open.isEmpty)
           _note('No offers yet. Post a listing and buyers will send offers.')
         else

@@ -13,6 +13,9 @@ import 'grower_inventory_service.dart';
 /// number: those show once a deal is made.
 class OnlineListing {
   final String id;
+
+  /// Who listed it (their sign-in id). Not a name.
+  final String ownerUid;
   final String sellerRole; // grower or dealer
   final String listingNumber;
   final String productType;
@@ -27,6 +30,7 @@ class OnlineListing {
 
   const OnlineListing({
     required this.id,
+    this.ownerUid = '',
     required this.sellerRole,
     required this.listingNumber,
     required this.productType,
@@ -62,6 +66,7 @@ class OnlineListing {
     }
     return OnlineListing(
       id: id,
+      ownerUid: (j['ownerUid'] as String?) ?? '',
       sellerRole: j['sellerRole'] == 'dealer' ? 'dealer' : 'grower',
       listingNumber: (j['listingNumber'] as String?) ?? '',
       productType: (j['productType'] as String?) ?? '',

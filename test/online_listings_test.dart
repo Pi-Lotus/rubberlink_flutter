@@ -102,9 +102,7 @@ void main() {
     ]);
   });
 
-  testWidgets('dealer sees real listings live, and opens one', (
-    tester,
-  ) async {
+  testWidgets('dealer sees real listings live, and opens one', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.reset);
@@ -132,7 +130,7 @@ void main() {
     await tester.tap(find.byKey(const Key('online-u1_RL-LST-1')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('online-price')), findsOneWidget);
-    expect(find.text('Make offer · coming next'), findsOneWidget);
+    expect(find.text('Make offer'), findsOneWidget);
     expect(find.textContaining('name and number show'), findsOneWidget);
 
     // Taken down while open: the page says so.

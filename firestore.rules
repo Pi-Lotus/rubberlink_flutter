@@ -1,9 +1,9 @@
 rules_version = '2';
 
 // RubberLink database rules.
-// Online so far: accounts (each person reads and writes only their own)
-// and market listings (everyone signed in reads them; only the seller
-// writes them). Everything not listed here stays locked.
+// Online so far: accounts (each person reads and writes only their own),
+// market listings (everyone signed in reads them; only the seller writes
+// them) and deals (only the two sides). Everything else stays locked.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -26,6 +26,19 @@ service cloud.firestore {
           && validListing();
       allow delete: if request.auth != null
           && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // deals/{id}: one buyer's offer on one listing, from offer to deal
+    // made. Only the two sides can see or change it, and only by the
+    // allowed moves: the seller (grower) confirms last.
+    match /deals/{id} {
+      allow read: if request.auth != null
+          && request.auth.uid in resource.data.parties;
+      allow create: if newDeal();
+      allow update: if request.auth != null
+          && request.auth.uid in resource.data.parties
+          && sameDeal()
+          && validMove();
     }
 
     function isMe(uid) {
@@ -73,6 +86,99 @@ service cloud.firestore {
           && d.status == 'active'
           && d.sig is string && d.sig.size() <= 300
           && d.updatedAt == request.time;
+    }
+
+    // A dealer's offer on someone else's listing, copied from the listing
+    // and the dealer's own account. No names yet.
+    function newDeal() {
+      let d = request.resource.data;
+      let l = get(/databases/$(database)/documents/listings/$(d.listingId)).data;
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null
+          && d.keys().hasOnly([
+               'listingId', 'sellerUid', 'buyerUid', 'parties',
+               'sellerRole', 'buyerRole', 'productType', 'askPrice',
+               'payment', 'sellerPlace', 'buyerPlace', 'kg', 'price',
+               'pickup', 'status', 'messages', 'createdAt', 'updatedAt'
+             ])
+          && d.buyerUid == request.auth.uid
+          && d.sellerUid == l.ownerUid
+          && d.sellerUid != d.buyerUid
+          && d.parties == [d.sellerUid, d.buyerUid]
+          && me.role == 'dealer' && d.buyerRole == 'dealer'
+          && d.sellerRole == l.sellerRole
+          && d.productType == l.productType
+          && d.askPrice == l.price
+          && d.payment == l.payment
+          && d.sellerPlace == l.place
+          && d.buyerPlace == me.place
+          && d.kg is number && d.kg > 0 && d.kg <= l.kg
+          && d.price is number && d.price > 0 && d.price <= 10000
+          && d.pickup is timestamp
+          && d.status == 'offered'
+          && d.messages is list && d.messages.size() == 1
+          && d.createdAt == request.time
+          && d.updatedAt == request.time;
+    }
+
+    // What never changes after the offer.
+    function sameDeal() {
+      let d = request.resource.data;
+      let o = resource.data;
+      return d.listingId == o.listingId
+          && d.sellerUid == o.sellerUid && d.buyerUid == o.buyerUid
+          && d.parties == o.parties
+          && d.sellerRole == o.sellerRole && d.buyerRole == o.buyerRole
+          && d.productType == o.productType && d.askPrice == o.askPrice
+          && d.payment == o.payment
+          && d.sellerPlace == o.sellerPlace && d.buyerPlace == o.buyerPlace
+          && d.kg == o.kg && d.pickup == o.pickup
+          && d.createdAt == o.createdAt
+          && d.updatedAt == request.time
+          && d.messages is list && d.messages.size() <= 80;
+    }
+
+    // The moves each side may make.
+    function validMove() {
+      let d = request.resource.data;
+      let o = resource.data;
+      let seller = request.auth.uid == o.sellerUid;
+      let keys = d.diff(o).affectedKeys();
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return
+          // Seller asks for more.
+          (seller && o.status == 'offered' && d.status == 'countered'
+              && d.price is number && d.price > o.price && d.price <= 10000
+              && keys.hasOnly(['status', 'price', 'messages', 'updatedAt']))
+          // Seller takes the offer, or confirms the buyer's yes: deal made,
+          // and the seller's name and number go to the buyer.
+          || (seller && o.status in ['offered', 'agreed']
+              && d.status == 'confirmed' && d.price == o.price
+              && d.sellerName == me.name
+              && d.sellerPhone == request.auth.token.phone_number
+              && keys.hasOnly(['status', 'messages', 'sellerName',
+                               'sellerPhone', 'updatedAt']))
+          // Buyer offers less than the counter.
+          || (!seller && o.status == 'countered' && d.status == 'offered'
+              && d.price is number && d.price > 0 && d.price < o.price
+              && keys.hasOnly(['status', 'price', 'messages', 'updatedAt']))
+          // Buyer takes the counter; the seller confirms last.
+          || (!seller && o.status == 'countered' && d.status == 'agreed'
+              && d.price == o.price
+              && keys.hasOnly(['status', 'messages', 'updatedAt']))
+          // Deal made: the buyer's name and number go to the seller.
+          || (!seller && o.status == 'confirmed' && d.status == 'confirmed'
+              && d.buyerName == me.name
+              && d.buyerPhone == request.auth.token.phone_number
+              && keys.hasOnly(['buyerName', 'buyerPhone', 'updatedAt']))
+          // Either side cancels before pickup.
+          || (o.status in ['offered', 'countered', 'agreed', 'confirmed']
+              && d.status == 'cancelled'
+              && d.cancelledBy == request.auth.uid
+              && d.cancelReason is string && d.cancelReason.size() > 0
+              && d.cancelReason.size() <= 120
+              && keys.hasOnly(['status', 'cancelledBy', 'cancelReason',
+                               'messages', 'updatedAt']));
     }
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/account_service.dart';
+import '../../services/online_deals.dart';
 import '../../widgets/express_logo.dart';
 import '../../widgets/market_rates_strip.dart';
 import '../../widgets/module_page.dart';
@@ -40,6 +41,23 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
   /// Opens a page and refreshes Home when coming back (e.g. the tappers dot).
   Future<void> _go(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // A real offer comes in: the Market dot shows.
+    OnlineDeals.current.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    OnlineDeals.current.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
     if (mounted) setState(() {});
   }
 
@@ -162,6 +180,7 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
                 title: 'Market',
                 icon: Icons.travel_explore,
                 color: const Color(0xFF2A7A8C),
+                showDot: OnlineDeals.current.needsMe,
                 onTap: () => _go(const MarketPage()),
               ),
               SquareTile(
