@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "584870781180",
+    "project_id": "rubberlink-app",
+    "storage_bucket": "rubberlink-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:584870781180:android:b5e3e7840c254de3607779",
+        "android_client_info": {
+          "package_name": "com.rubberlink.rubberlink_flutter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDh8Vmf4X75g1Va084_kHg5WYDj8ecD-qw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

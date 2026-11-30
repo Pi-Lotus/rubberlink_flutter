@@ -6,6 +6,7 @@ import 'package:rubberlink_flutter/models/market.dart';
 import 'package:rubberlink_flutter/models/sell_listing.dart';
 import 'package:rubberlink_flutter/models/stock_entry.dart';
 import 'package:rubberlink_flutter/screens/market/deal_page.dart';
+import 'package:rubberlink_flutter/screens/market/dealer_market_page.dart';
 import 'package:rubberlink_flutter/screens/market/market_page.dart';
 import 'package:rubberlink_flutter/services/grower_inventory_service.dart';
 import 'package:rubberlink_flutter/services/market_service.dart';
@@ -242,6 +243,53 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(market.dealById(id)!.myStars, 5);
+  });
+
+  test('a dealer selling gets offers from factories, and factory posts', () {
+    final s = lot('RSS 4', 2000);
+    listing(s, 1240, 292);
+    expect(market.receiveSampleOffers(toDealer: true), 1);
+    final d = market.dealsFor(MarketSide.selling).single;
+    expect(d.otherShown, 'Factory 1'); // name hidden until the deal
+    market.acceptOffer(d.id);
+    expect(d.otherShown, 'Tripura Rubber Works');
+
+    final fw = MarketService.factoryWanted.first;
+    expect(MarketService.buyerOf(fw).alias, 'Factory 1');
+    final w = market.offerToWanted(
+      fw.id,
+      stockId: s.stockId,
+      kg: 500,
+      price: market.wantedMaxPrice(fw),
+    );
+    expect(w.status, DealStatus.agreed);
+    expect(w.otherAlias, 'Factory 1');
+  });
+
+  testWidgets('Dealer Market: buying by default, switch to selling', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.6;
+    addTearDown(tester.view.reset);
+    listing(lot('RSS 4', 2000), 1240, 292);
+    await tester.pumpWidget(const MaterialApp(home: DealerMarketPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('For sale near you'), findsOneWidget);
+    expect(find.text('Post what you want'), findsOneWidget);
+
+    await tester.tap(find.text('I’m selling'));
+    await tester.pumpAndSettle();
+    expect(find.text('Factory 1 · RSS 4 · 1240 kg'), findsOneWidget);
+    expect(find.text('Post listing'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Factories want'), 200);
+    expect(find.text('Factories want'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('dealer-margin')),
+      200,
+    );
+    expect(find.byKey(const Key('dealer-margin')), findsOneWidget);
+    expect(market.side, MarketSide.selling); // remembered
   });
 
   testWidgets('Market page: selling only, with offers and wanted posts', (

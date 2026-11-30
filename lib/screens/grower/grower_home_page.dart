@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../core/storage/app_storage.dart';
+import '../../services/account_service.dart';
 import '../../widgets/express_logo.dart';
 import '../../widgets/market_rates_strip.dart';
 import '../../widgets/module_page.dart';
 import '../../widgets/square_tile.dart';
+import '../account/account_page.dart';
 import '../market/market_page.dart';
 import 'express_page.dart';
 import 'khata_page.dart';
@@ -87,7 +88,7 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
       ),
       body: IndexedStack(
         index: selectedIndex,
-        children: [_buildHome(), _buildCreateListing(), _buildAccount()],
+        children: [_buildHome(), _buildCreateListing(), const AccountView()],
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: Colors.white,
@@ -126,9 +127,9 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 8),
-          const Text(
-            'Welcome, Grower!',
-            style: TextStyle(
+          Text(
+            'Welcome, ${AccountService.instance.account?.firstName ?? 'Grower'}!',
+            style: const TextStyle(
               fontSize: 25,
               fontWeight: FontWeight.bold,
               color: Color(0xFF1D2420),
@@ -155,6 +156,14 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             children: [
+              // Market first (G1); the rest keep their order.
+              SquareTile(
+                key: const Key('grower-market'),
+                title: 'Market',
+                icon: Icons.travel_explore,
+                color: const Color(0xFF2A7A8C),
+                onTap: () => _go(const MarketPage()),
+              ),
               SquareTile(
                 title: 'My Stock',
                 icon: Icons.inventory_2_outlined,
@@ -166,12 +175,6 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
                 icon: Icons.sell_outlined,
                 color: const Color(0xFF1F6B45),
                 onTap: () => _go(const SellPage()),
-              ),
-              SquareTile(
-                title: 'Market',
-                icon: Icons.travel_explore,
-                color: const Color(0xFF2A7A8C),
-                onTap: () => _go(const MarketPage()),
               ),
               SquareTile(
                 title: 'Parties',
@@ -277,83 +280,6 @@ class _GrowerHomePageState extends State<GrowerHomePage> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildAccount() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircleAvatar(
-              radius: 38,
-              backgroundColor: Color(0xFFDDEDE3),
-              child: Icon(Icons.person, size: 42, color: Color(0xFF1F6B45)),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Grower Account',
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            const Text('Your profile and business details will appear here.'),
-            const SizedBox(height: 32),
-            OutlinedButton.icon(
-              onPressed: _confirmClearAll,
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('Clear all data'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFB5473A),
-                side: const BorderSide(color: Color(0xFFE9C3BD)),
-                minimumSize: const Size(0, 48),
-                shape: const StadiumBorder(),
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'For testing: removes everything saved on this phone.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Color(0xFF6B756F)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Asks first, then wipes stock, listings, Khata, tappers and Express.
-  Future<void> _confirmClearAll() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Clear all data?'),
-        content: const Text(
-          'This deletes all your stock, listings, sales, purchases, tappers, '
-          'wages and Express trips saved on this phone. It can’t be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep my data'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFFB5473A),
-            ),
-            child: const Text('Clear everything'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    await AppStorage.instance.clearAll();
-    if (!mounted) return;
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All data cleared · fresh start')),
     );
   }
 }

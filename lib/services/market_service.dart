@@ -146,6 +146,67 @@ class MarketService {
     ),
   ];
 
+  /// Who buys from dealers: factories and bigger traders.
+  static const factories = [
+    SampleBuyer(
+      'Tripura Rubber Works',
+      'Factory 1',
+      48,
+      true,
+      'Pays in 3 days · verified factory',
+    ),
+    SampleBuyer(
+      'Barak Traders',
+      'Trader 1',
+      35,
+      true,
+      'Paid 30 sellers on time',
+    ),
+    SampleBuyer(
+      'North East Latex Ltd',
+      'Factory 2',
+      60,
+      false,
+      'Pays in 7 days',
+    ),
+  ];
+
+  /// Factories' wanted posts, for a dealer selling.
+  static const factoryWanted = [
+    SampleWanted(
+      id: 'FW1',
+      buyer: 0,
+      productType: 'RSS 4',
+      kg: 5000,
+      maxDelta: 3,
+      daysLeft: 10,
+    ),
+    SampleWanted(
+      id: 'FW2',
+      buyer: 2,
+      productType: 'RSS 5',
+      kg: 2000,
+      maxDelta: 1,
+      daysLeft: 14,
+    ),
+  ];
+
+  /// The wanted posts a seller sees: buyers' (grower) or factories'
+  /// (dealer).
+  static List<SampleWanted> wantedFor({required bool dealer}) =>
+      dealer ? factoryWanted : sampleWanted;
+
+  static SampleWanted? sampleWantedById(String id) {
+    for (final w in [...sampleWanted, ...factoryWanted]) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
+
+  /// Who posted [w]: a factory for FW posts, else a buyer.
+  static SampleBuyer buyerOf(SampleWanted w) =>
+      (factoryWanted.contains(w) ? factories : buyers)[w.buyer];
+
   /// Growers who answer my wanted posts: name, place, km.
   static const _responders = [
     ('Bimal Debbarma', 'Jirania', 6.0),
@@ -164,7 +225,8 @@ class MarketService {
   static const buyerTags = ['Paid on time', 'Fair weighing', 'Came on time'];
   static const growerTags = ['Weight as said', 'Dry', 'Ready on time'];
 
-  MarketSide side = MarketSide.selling;
+  /// The dealer Market's switch: buying (the default) or selling.
+  MarketSide side = MarketSide.buying;
   final List<MarketDeal> _deals = [];
   final List<WantedPost> _wanted = [];
 
@@ -193,7 +255,7 @@ class MarketService {
 
   void importState(Json j) {
     clearAll();
-    side = readEnum(MarketSide.values, j['side'], MarketSide.selling);
+    side = readEnum(MarketSide.values, j['side'], MarketSide.buying);
     _deals.addAll(readList(j['deals']).map(_dealFromJson));
     _wanted.addAll(readList(j['wanted']).map(_wantedFromJson));
     _offeredListings.addAll(readStrings(j['offered']));
@@ -211,7 +273,7 @@ class MarketService {
   }
 
   void clearAll() {
-    side = MarketSide.selling;
+    side = MarketSide.buying;
     _deals.clear();
     _wanted.clear();
     _offeredListings.clear();
@@ -407,16 +469,18 @@ class MarketService {
   // ---------------------------------------------------------------------------
   // Selling side (this phone is the grower)
 
-  /// Each of my live listings gets one offer from a sample buyer, a little
-  /// under my price. Every other one is a part order (half the kg).
-  /// Returns how many new offers came.
-  int receiveSampleOffers() {
+  /// Each of my live listings gets one offer from a sample buyer (a
+  /// factory or trader when [toDealer]), a little under my price. Every
+  /// other one is a part order (half the kg). Returns how many new offers
+  /// came.
+  int receiveSampleOffers({bool toDealer = false}) {
+    final from = toDealer ? factories : buyers;
     var count = 0;
     for (final l in myListings) {
       if (_offeredListings.contains(l.listingId)) continue;
       if (openDealForListing(l.listingId) != null) continue;
       _offeredListings.add(l.listingId);
-      final b = buyers[_nextBuyer % buyers.length];
+      final b = from[_nextBuyer % from.length];
       final part = _nextBuyer.isOdd && l.listedQuantity >= 100;
       _nextBuyer++;
       final kg = part
@@ -632,10 +696,8 @@ class MarketService {
     required double kg,
     required double price,
   }) {
-    final w = sampleWanted.firstWhere(
-      (x) => x.id == wantedId,
-      orElse: () => throw StateError('Post not found.'),
-    );
+    final w = sampleWantedById(wantedId);
+    if (w == null) throw StateError('Post not found.');
     if (kg <= 0) throw StateError('Enter how much to offer.');
     if (kg > w.kg + 0.001) {
       throw StateError('They want only ${formatKg(w.kg)}.');
@@ -660,7 +722,7 @@ class MarketService {
       ),
     );
     _offeredListings.add(listingId);
-    final b = buyers[w.buyer];
+    final b = buyerOf(w);
     final max = wantedMaxPrice(w);
     final d = MarketDeal(
       id: 'deal${_lastDeal + 1}',

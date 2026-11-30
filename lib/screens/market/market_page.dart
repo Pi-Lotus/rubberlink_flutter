@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../models/market.dart';
 import '../../services/market_service.dart';
+import '../../services/purchase_service.dart';
+import '../../services/sales_service.dart';
 import '../../widgets/sheet_widgets.dart';
 import '../grower/post_listing_sheet.dart';
 import 'deal_page.dart';
@@ -26,18 +28,97 @@ class MarketPage extends StatefulWidget {
 }
 
 class _MarketPageState extends State<MarketPage> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: SheetStyle.background,
+      appBar: AppBar(
+        title: const Text('Market'),
+        backgroundColor: SheetStyle.background,
+      ),
+      floatingActionButton: PostListingButton(onPosted: () => setState(() {})),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+        children: const [
+          Text(
+            'Demo market: sample buyers answer at once. '
+            'Deals still go into your Khata and My Stock.',
+            style: TextStyle(fontSize: 12, color: _muted),
+          ),
+          SizedBox(height: 4),
+          SellingView(),
+        ],
+      ),
+    );
+  }
+}
+
+/// "+ Post listing": posts from My Stock, then sample buyers (factories
+/// when [forDealer]) send their offers.
+class PostListingButton extends StatelessWidget {
+  final bool forDealer;
+  final VoidCallback onPosted;
+
+  const PostListingButton({
+    super.key,
+    this.forDealer = false,
+    required this.onPosted,
+  });
+
+  @override
+  Widget build(BuildContext context) => FloatingActionButton.extended(
+    key: const Key('market-fab'),
+    onPressed: () async {
+      final l = await showPostListingSheet(context);
+      if (!context.mounted || l == null) return;
+      final n = MarketService.instance.receiveSampleOffers(toDealer: forDealer);
+      onPosted();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${l.displayId} is in the market'
+            '${n > 0 ? ' · a buyer already sent an offer' : ''}',
+          ),
+        ),
+      );
+    },
+    backgroundColor: _green,
+    foregroundColor: Colors.white,
+    shape: const StadiumBorder(),
+    icon: const Icon(Icons.add),
+    label: const Text(
+      'Post listing',
+      style: TextStyle(fontWeight: FontWeight.w600),
+    ),
+  );
+}
+
+/// The selling side of the market: offers and deals, my listings, wanted
+/// posts, finished deals. Growers sell to buyers; dealers ([forDealer])
+/// sell to factories and bigger traders and also see their month's margin.
+/// No scrolling of its own: it sits in a page's list.
+class SellingView extends StatefulWidget {
+  final bool forDealer;
+
+  const SellingView({super.key, this.forDealer = false});
+
+  @override
+  State<SellingView> createState() => _SellingViewState();
+}
+
+class _SellingViewState extends State<SellingView> {
   final market = MarketService.instance;
 
   @override
   void initState() {
     super.initState();
-    market.receiveSampleOffers();
+    market.receiveSampleOffers(toDealer: widget.forDealer);
   }
 
   Future<void> _push(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
     if (!mounted) return;
-    final n = market.receiveSampleOffers();
+    final n = market.receiveSampleOffers(toDealer: widget.forDealer);
     setState(() {});
     if (n > 0) _snack(n == 1 ? 'A buyer sent an offer' : '$n new offers');
   }
@@ -47,54 +128,6 @@ class _MarketPageState extends State<MarketPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: SheetStyle.background,
-      appBar: AppBar(
-        title: const Text('Market'),
-        backgroundColor: SheetStyle.background,
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        key: const Key('market-fab'),
-        onPressed: _postListing,
-        backgroundColor: _green,
-        foregroundColor: Colors.white,
-        shape: const StadiumBorder(),
-        icon: const Icon(Icons.add),
-        label: const Text(
-          'Post listing',
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-        children: [
-          const Text(
-            'Demo market: sample buyers answer at once. '
-            'Deals still go into your Khata and My Stock.',
-            style: TextStyle(fontSize: 12, color: _muted),
-          ),
-          const SizedBox(height: 4),
-          ..._selling(),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _postListing() async {
-    final l = await showPostListingSheet(context);
-    if (!mounted || l == null) return;
-    final n = market.receiveSampleOffers();
-    setState(() {});
-    _snack(
-      '${l.displayId} is in the market'
-      '${n > 0 ? ' · a buyer already sent an offer' : ''}',
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Selling
-
-  List<Widget> _selling() {
     final deals = market.dealsFor(MarketSide.selling);
     final open =
         deals.where((d) => d.isOpen || market.myTurn(d) != null).toList()
@@ -107,37 +140,95 @@ class _MarketPageState extends State<MarketPage> {
     final listings = market.myListings
         .where((l) => market.openDealForListing(l.listingId) == null)
         .toList();
-    return [
-      _heading('Offers and deals'),
-      if (open.isEmpty)
-        _note('No offers yet. Post a listing and buyers will send offers.')
-      else
-        _list([for (final d in open) _dealRow(d)]),
-      _heading('Your listings in the market'),
-      if (listings.isEmpty)
-        _note('No listings waiting for offers.')
-      else
-        _list([
-          for (final l in listings)
-            () {
-              final (rank, of) = market.rankOf(l);
-              return _row(
-                title:
-                    '${l.displayId} · ${l.productType} · ${formatKg(l.listedQuantity)}',
-                sub:
-                    '$rank${_th(rank)} of $of nearby · ${market.viewsOf(l)} views · '
-                    '${market.callsOf(l)} calls',
-                trailing: '${formatRupees(l.askingPrice)}/kg',
-              );
-            }(),
-        ]),
-      _heading('Buyers want'),
-      for (final w in MarketService.sampleWanted) _wantedCard(w),
-      if (done.isNotEmpty) ...[
-        _heading('Finished'),
-        _list([for (final d in done) _dealRow(d)]),
+    final dealer = widget.forDealer;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading('Offers and deals'),
+        if (open.isEmpty)
+          _note('No offers yet. Post a listing and buyers will send offers.')
+        else
+          _list([for (final d in open) _dealRow(d)]),
+        _heading('Your listings in the market'),
+        if (listings.isEmpty)
+          _note('No listings waiting for offers.')
+        else
+          _list([
+            for (final l in listings)
+              () {
+                final (rank, of) = market.rankOf(l);
+                return _row(
+                  title:
+                      '${l.displayId} · ${l.productType} · ${formatKg(l.listedQuantity)}',
+                  sub:
+                      '$rank${_th(rank)} of $of nearby · ${market.viewsOf(l)} views · '
+                      '${market.callsOf(l)} calls',
+                  trailing: '${formatRupees(l.askingPrice)}/kg',
+                );
+              }(),
+          ]),
+        if (dealer)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(2, 6, 2, 0),
+            child: Text(
+              'Listed rubber comes from My Stock, including what you bought '
+              'from growers.',
+              style: TextStyle(fontSize: 12, color: _muted),
+            ),
+          ),
+        _heading(dealer ? 'Factories want' : 'Buyers want'),
+        for (final w in MarketService.wantedFor(dealer: dealer)) _wantedCard(w),
+        if (dealer) ...[_heading('This month'), _month()],
+        if (done.isNotEmpty) ...[
+          _heading('Finished'),
+          _list([for (final d in done) _dealRow(d)]),
+        ],
       ],
-    ];
+    );
+  }
+
+  /// Bought from growers vs sold, this month: kg and average price, and
+  /// the margin per kg.
+  Widget _month() {
+    final now = DateTime.now();
+    bool inMonth(DateTime d) => d.year == now.year && d.month == now.month;
+    final bought = PurchaseService.instance.purchases
+        .where((p) => inMonth(p.date))
+        .toList();
+    final sold = SalesService.instance.sales
+        .where((s) => inMonth(s.date))
+        .toList();
+    final bKg = bought.fold<double>(0, (t, p) => t + p.kg);
+    final bAmt = bought.fold<double>(0, (t, p) => t + p.amount);
+    final sKg = sold.fold<double>(0, (t, s) => t + s.kg);
+    final sAmt = sold.fold<double>(0, (t, s) => t + s.net);
+    final bAvg = bKg > 0 ? bAmt / bKg : null;
+    final sAvg = sKg > 0 ? sAmt / sKg : null;
+    final margin = bAvg != null && sAvg != null ? sAvg - bAvg : null;
+    String line(double kg, double? avg) => kg <= 0
+        ? 'Nothing yet'
+        : '${formatKg(kg)} · avg ${formatRupees(avg!.roundToDouble())}';
+    return _list([
+      _row(title: 'Bought', sub: 'From growers', trailing: line(bKg, bAvg)),
+      _row(
+        title: 'Sold',
+        sub: 'To factories and traders',
+        trailing: line(sKg, sAvg),
+      ),
+      _row(
+        key: const Key('dealer-margin'),
+        title: 'Margin',
+        sub: 'Average sold minus average bought',
+        trailing: margin == null
+            ? '—'
+            : '${margin >= 0 ? '+' : '−'}${formatRupees(margin.abs().roundToDouble())}/kg',
+        trailingColor: margin == null
+            ? null
+            : margin >= 0
+            ? _green
+            : _red,
+      ),
+    ]);
   }
 
   static String _th(int n) => n == 1
@@ -149,7 +240,7 @@ class _MarketPageState extends State<MarketPage> {
       : 'th';
 
   Widget _wantedCard(SampleWanted w) {
-    final b = MarketService.buyers[w.buyer];
+    final b = MarketService.buyerOf(w);
     final have = market.availableKg(w.productType);
     final max = market.wantedMaxPrice(w);
     final until = DateUtils.dateOnly(DateTime.now())
@@ -230,7 +321,6 @@ class _MarketPageState extends State<MarketPage> {
       key: Key('deal-${d.id}'),
       title: '${d.otherShown} · ${d.productType} · ${formatKg(d.finalKg)}',
       sub: turn ?? market.statusLine(d),
-      sub2Color: null,
       subColor: d.status == DealStatus.cancelled
           ? _red
           : turn != null
@@ -285,8 +375,6 @@ class _MarketPageState extends State<MarketPage> {
     required String title,
     required String sub,
     Color? subColor,
-    String? sub2,
-    Color? sub2Color,
     required String trailing,
     Color? trailingColor,
     VoidCallback? onTap,
@@ -313,15 +401,6 @@ class _MarketPageState extends State<MarketPage> {
                   sub,
                   style: TextStyle(fontSize: 12, color: subColor ?? _muted),
                 ),
-                if (sub2 != null)
-                  Text(
-                    sub2,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: sub2Color ?? _muted,
-                    ),
-                  ),
               ],
             ),
           ),

@@ -1,0 +1,39 @@
+rules_version = '2';
+
+// RubberLink database rules.
+// For now only accounts are online: each signed-in person can read and
+// write their own account, and nothing else. Everything not listed here
+// stays locked. The market gets its own rules when it moves online.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // users/{uid}: one account per signed-in phone number.
+    match /users/{uid} {
+      allow read: if isMe(uid);
+      allow create, update: if isMe(uid) && validAccount();
+      allow delete: if isMe(uid);
+    }
+
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // The account the app saves: name, role, place and a few options.
+    function validAccount() {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+               'phone', 'role', 'name', 'extra1', 'extra2', 'place',
+               'showNumber', 'roleChanged', 'updatedAt'
+             ])
+          && d.phone == request.auth.token.phone_number
+          && d.role in ['grower', 'dealer']
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+          && d.extra1 is string && d.extra1.size() <= 80
+          && d.extra2 is string && d.extra2.size() <= 40
+          && d.place is list && d.place.size() == 4
+          && d.showNumber is bool
+          && d.roleChanged is bool
+          && d.updatedAt == request.time;
+    }
+  }
+}

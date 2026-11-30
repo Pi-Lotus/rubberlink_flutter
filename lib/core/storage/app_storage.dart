@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../services/account_service.dart';
 import '../../services/cashbook_service.dart';
 import '../../services/expense_service.dart';
 import '../../services/grower_inventory_service.dart';
@@ -75,6 +76,12 @@ class AppStorage {
       TransportService.instance.exportState,
       TransportService.instance.importState,
       TransportService.instance.clearAll,
+    ),
+    _Slot(
+      'account',
+      AccountService.instance.exportState,
+      AccountService.instance.importState,
+      AccountService.instance.clearAll,
     ),
     _Slot(
       'market',
