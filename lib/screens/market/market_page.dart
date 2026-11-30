@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
 import '../../models/market.dart';
+import '../../services/account_service.dart';
 import '../../services/market_service.dart';
 import '../../services/online_deals.dart';
+import '../../services/online_wanted.dart';
 import '../../services/purchase_service.dart';
 import '../../services/sales_service.dart';
 import '../../widgets/sheet_widgets.dart';
@@ -11,6 +13,7 @@ import '../grower/post_listing_sheet.dart';
 import 'deal_page.dart';
 import 'market_sheets.dart';
 import 'online_deal_page.dart';
+import 'online_wanted_page.dart';
 
 const _green = Color(0xFF1F6B45);
 const _red = Color(0xFFB5473A);
@@ -111,17 +114,20 @@ class SellingView extends StatefulWidget {
 class _SellingViewState extends State<SellingView> {
   final market = MarketService.instance;
   final online = OnlineDeals.current;
+  final wanted = OnlineWanted.current;
 
   @override
   void initState() {
     super.initState();
     market.receiveSampleOffers(toDealer: widget.forDealer);
     online.addListener(_refresh); // real offers come in live
+    wanted.addListener(_refresh);
   }
 
   @override
   void dispose() {
     online.removeListener(_refresh);
+    wanted.removeListener(_refresh);
     super.dispose();
   }
 
@@ -206,7 +212,28 @@ class _SellingViewState extends State<SellingView> {
               style: TextStyle(fontSize: 12, color: _muted),
             ),
           ),
-        _heading(dealer ? 'Factories want' : 'Buyers want'),
+        if (wanted.isOnline) ...[
+          _heading('Buyers want on RubberLink'),
+          if (wanted.forSeller(AccountService.instance.account?.place).isEmpty)
+            _note('No dealer has posted what they want right now.')
+          else
+            for (final p in wanted.forSeller(
+              AccountService.instance.account?.place,
+            ))
+              OnlineWantedCard(
+                post: p,
+                onOffer: () async {
+                  final id = await offerOnWanted(context, p);
+                  if (id == null || !context.mounted) return;
+                  await _push(OnlineDealPage(dealId: id));
+                },
+              ),
+        ],
+        _heading(
+          wanted.isOnline
+              ? (dealer ? 'Demo: factories want' : 'Demo: buyers want')
+              : (dealer ? 'Factories want' : 'Buyers want'),
+        ),
         for (final w in MarketService.wantedFor(dealer: dealer)) _wantedCard(w),
         if (dealer) ...[_heading('This month'), _month()],
         if (done.isNotEmpty) ...[

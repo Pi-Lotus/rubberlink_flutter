@@ -3,7 +3,8 @@ rules_version = '2';
 // RubberLink database rules.
 // Online so far: accounts (each person reads and writes only their own),
 // market listings (everyone signed in reads them; only the seller writes
-// them) and deals (only the two sides). Everything else stays locked.
+// them), wanted posts (same) and deals (only the two sides). Everything
+// else stays locked.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -34,11 +35,28 @@ service cloud.firestore {
     match /deals/{id} {
       allow read: if request.auth != null
           && request.auth.uid in resource.data.parties;
-      allow create: if newDeal();
+      allow create: if ('wantedId' in request.resource.data)
+          ? newDealFromWanted()
+          : newDeal();
       allow update: if request.auth != null
           && request.auth.uid in resource.data.parties
           && sameDeal()
           && validMove();
+    }
+
+    // wanted/{id}: a dealer's "I want this much of this grade". Everyone
+    // signed in reads them (no name); only the dealer closes or removes it.
+    match /wanted/{id} {
+      allow read: if request.auth != null;
+      allow create: if newWanted();
+      allow update: if request.auth != null
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status == 'closed'
+          && request.resource.data.updatedAt == request.time;
+      allow delete: if request.auth != null
+          && resource.data.ownerUid == request.auth.uid;
     }
 
     function isMe(uid) {
@@ -116,6 +134,64 @@ service cloud.firestore {
           && d.price is number && d.price > 0 && d.price <= 10000
           && d.pickup is timestamp
           && d.status == 'offered'
+          && d.messages is list && d.messages.size() == 1
+          && d.createdAt == request.time
+          && d.updatedAt == request.time;
+    }
+
+    // A dealer's wanted post: grade, kg, top price, until when; their own
+    // place.
+    function newWanted() {
+      let d = request.resource.data;
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null
+          && d.keys().hasOnly([
+               'ownerUid', 'buyerRole', 'productType', 'kg', 'maxPrice',
+               'place', 'until', 'status', 'createdAt', 'updatedAt'
+             ])
+          && d.ownerUid == request.auth.uid
+          && me.role == 'dealer' && d.buyerRole == 'dealer'
+          && d.place == me.place
+          && d.productType is string && d.productType.size() > 0
+          && d.productType.size() <= 30
+          && d.kg is number && d.kg > 0 && d.kg <= 100000
+          && d.maxPrice is number && d.maxPrice > 0 && d.maxPrice <= 10000
+          && d.until is timestamp && d.until > request.time
+          && d.until < request.time + duration.value(32, 'd')
+          && d.status == 'open'
+          && d.createdAt == request.time
+          && d.updatedAt == request.time;
+    }
+
+    // A seller answers a wanted post: their price is on the table (as a
+    // counter), for up to the kg wanted, from a listing of their own.
+    function newDealFromWanted() {
+      let d = request.resource.data;
+      let w = get(/databases/$(database)/documents/wanted/$(d.wantedId)).data;
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null
+          && d.keys().hasOnly([
+               'listingId', 'wantedId', 'sellerUid', 'buyerUid', 'parties',
+               'sellerRole', 'buyerRole', 'productType', 'askPrice',
+               'payment', 'sellerPlace', 'buyerPlace', 'kg', 'price',
+               'pickup', 'status', 'messages', 'createdAt', 'updatedAt'
+             ])
+          && w.status == 'open'
+          && d.sellerUid == request.auth.uid
+          && d.buyerUid == w.ownerUid
+          && d.sellerUid != d.buyerUid
+          && d.parties == [d.sellerUid, d.buyerUid]
+          && d.listingId is string
+          && d.listingId.matches(request.auth.uid + '_[A-Za-z0-9-]+')
+          && d.sellerRole == me.role && d.buyerRole == 'dealer'
+          && d.productType == w.productType
+          && d.sellerPlace == me.place && d.buyerPlace == w.place
+          && d.kg is number && d.kg > 0 && d.kg <= w.kg
+          && d.price is number && d.price > 0 && d.price <= 10000
+          && d.askPrice == d.price
+          && d.payment is string && d.payment.size() <= 40
+          && d.pickup is timestamp
+          && d.status == 'countered'
           && d.messages is list && d.messages.size() == 1
           && d.createdAt == request.time
           && d.updatedAt == request.time;

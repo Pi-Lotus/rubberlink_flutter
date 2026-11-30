@@ -9,6 +9,7 @@ import 'screens/grower/grower_home_page.dart';
 import 'services/account_service.dart';
 import 'services/online_deals.dart';
 import 'services/online_listings.dart';
+import 'services/online_wanted.dart';
 import 'services/phone_sign_in.dart';
 
 Future<void> main() async {
@@ -40,6 +41,8 @@ Future<void> startFirebase() async {
     OnlineDeals.current = FirebaseOnlineDeals();
     // Market listings: mine go online, others' show to buyers live.
     OnlineListings.current = FirebaseOnlineListings();
+    // Dealers' wanted posts, live.
+    OnlineWanted.current = FirebaseOnlineWanted();
   } catch (e) {
     debugPrint('Firebase did not start: $e');
   }

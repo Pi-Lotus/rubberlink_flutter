@@ -11,6 +11,7 @@ import 'account_service.dart';
 import 'grower_inventory_service.dart';
 import 'market_service.dart';
 import 'online_listings.dart';
+import 'online_wanted.dart';
 import 'purchase_service.dart';
 import 'sales_service.dart';
 
@@ -88,6 +89,9 @@ DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 class OnlineDeal {
   final String id;
   final String listingId;
+
+  /// The wanted post this answers, when the seller offered on one.
+  final String? wantedId;
   final String sellerUid;
   final String buyerUid;
   final String sellerRole;
@@ -129,6 +133,7 @@ class OnlineDeal {
   const OnlineDeal({
     required this.id,
     required this.listingId,
+    this.wantedId,
     required this.sellerUid,
     required this.buyerUid,
     this.sellerRole = 'grower',
@@ -222,6 +227,7 @@ class OnlineDeal {
     return OnlineDeal(
       id: id,
       listingId: (j['listingId'] as String?) ?? '',
+      wantedId: j['wantedId'] as String?,
       sellerUid: (j['sellerUid'] as String?) ?? '',
       buyerUid: (j['buyerUid'] as String?) ?? '',
       sellerRole: j['sellerRole'] == 'dealer' ? 'dealer' : 'grower',
@@ -563,6 +569,108 @@ abstract class OnlineDeals extends ChangeNotifier {
     }
   }
 
+  /// My offer still running on a wanted post, if any.
+  OnlineDeal? myOfferOnWanted(String wantedId) {
+    for (final d in deals) {
+      if (d.wantedId == wantedId &&
+          amSeller(d) &&
+          d.canCancel &&
+          d.status != OnlineDealStatus.cancelled) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  /// Offers (deals) on one of my wanted posts, newest first.
+  List<OnlineDeal> offersOnWanted(String wantedId) =>
+      deals.where((d) => d.wantedId == wantedId && !amSeller(d)).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  /// A seller answers a wanted post from My Stock: the kg is held in a
+  /// listing just for this buyer, and my price goes to them as a counter
+  /// (they accept or offer less; I confirm last).
+  Future<String> offerToWanted(
+    OnlineWantedPost w, {
+    required double kg,
+    required double price,
+    required DateTime pickup,
+  }) async {
+    final me = _me();
+    if (w.ownerUid == myUid) throw StateError('That’s your own post.');
+    if (!w.open || !w.until.isAfter(DateTime.now())) {
+      throw StateError('This post has closed.');
+    }
+    if (myOfferOnWanted(w.id) != null) {
+      throw StateError('You already offered on this post.');
+    }
+    if (kg <= 0) throw StateError('Enter how much you offer.');
+    if (kg > w.kg + 0.001) {
+      throw StateError('They want only ${formatKg(w.kg)}.');
+    }
+    if (price <= 0) throw StateError('Enter your price.');
+    if (price > 10000) throw StateError('That price looks wrong.');
+    final day = _day(pickup);
+    if (day.isBefore(_day(DateTime.now()))) {
+      throw StateError('Pick a pickup day from today on.');
+    }
+    final have = MarketService.instance.availableKg(w.productType);
+    if (kg > have + 0.001) {
+      throw StateError(
+        'You have ${formatKg(have)} of ${w.productType} free in My Stock.',
+      );
+    }
+    final inv = GrowerInventoryService.instance;
+    final localId = inv.generateListingId();
+    final now = DateTime.now();
+    const timing = PaymentTiming.onPickup;
+    inv.addListing(
+      SellListing(
+        listingId: localId,
+        productType: w.productType,
+        listedQuantity: kg,
+        askingPrice: price,
+        listedAt: now,
+        terms: ListingTerms.standard(now).copyWith(
+          paymentTiming: timing,
+          visibility: ListingVisibility.chosenBuyers,
+        ),
+      ),
+    );
+    try {
+      return await create({
+        'listingId':
+            '${myUid}_${localId.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '-')}',
+        'wantedId': w.id,
+        'sellerUid': myUid,
+        'buyerUid': w.ownerUid,
+        'parties': [myUid, w.ownerUid],
+        'sellerRole': me.role.name,
+        'buyerRole': 'dealer',
+        'productType': w.productType,
+        'askPrice': price,
+        'payment': timing.label,
+        'sellerPlace': me.place,
+        'buyerPlace': w.place,
+        'kg': kg,
+        'price': price,
+        'pickup': day,
+        'status': OnlineDealStatus.countered.name,
+        'messages': [
+          _line(
+            true,
+            'For your post: ${formatKg(kg)} ${w.productType}, pickup '
+            '${formatShortDate(day)}.',
+            price: price,
+          ),
+        ],
+      });
+    } catch (_) {
+      inv.cancelListing(localId); // not sent: free the stock again
+      rethrow;
+    }
+  }
+
   /// The buyer didn't come: the seller gives one more day.
   Future<void> oneMoreDay(String id) async {
     _me();
@@ -754,6 +862,20 @@ abstract class OnlineDeals extends ChangeNotifier {
     final market = MarketService.instance;
     var changed = false;
     for (final d in deals) {
+      // My offer on a wanted post fell through: free the stock it held.
+      if (d.status == OnlineDealStatus.cancelled &&
+          d.wantedId != null &&
+          amSeller(d) &&
+          isSettled(d.id)) {
+        final l = _myListing(d);
+        if (l != null &&
+            l.status == ListingStatus.active &&
+            l.terms?.visibility == ListingVisibility.chosenBuyers) {
+          GrowerInventoryService.instance.cancelListing(l.listingId);
+          changed = true;
+        }
+        continue;
+      }
       if (!d.isPickedUp || !isSettled(d.id)) continue;
       final seller = amSeller(d);
       final within7 = d.payment == PaymentTiming.within7Days.label;

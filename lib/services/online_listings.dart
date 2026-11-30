@@ -218,6 +218,8 @@ class FirebaseOnlineListings extends OnlineListings {
     final want = <String, Map<String, dynamic>>{};
     for (final l in GrowerInventoryService.instance.listings) {
       if (l.status != ListingStatus.active) continue;
+      // Held for one buyer (an offer on their wanted post): not public.
+      if (l.terms?.visibility == ListingVisibility.chosenBuyers) continue;
       final until =
           l.terms?.availableUntil ?? l.listedAt.add(const Duration(days: 7));
       if (!until.isAfter(now)) continue;

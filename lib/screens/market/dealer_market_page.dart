@@ -6,11 +6,13 @@ import '../../services/account_service.dart';
 import '../../services/market_service.dart';
 import '../../services/online_deals.dart';
 import '../../services/online_listings.dart';
+import '../../services/online_wanted.dart';
 import '../../widgets/sheet_widgets.dart';
 import 'deal_page.dart';
 import 'market_page.dart';
 import 'market_sheets.dart';
 import 'online_deal_page.dart';
+import 'online_wanted_page.dart';
 
 const _green = Color(0xFF1F6B45);
 const _red = Color(0xFFB5473A);
@@ -37,6 +39,7 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
   String? grade; // grade filter, null = all
 
   final onlineDeals = OnlineDeals.current;
+  final onlineWanted = OnlineWanted.current;
 
   @override
   void initState() {
@@ -44,12 +47,14 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
     // New listings and the other side's answers show up live.
     online.addListener(_refresh);
     onlineDeals.addListener(_refresh);
+    onlineWanted.addListener(_refresh);
   }
 
   @override
   void dispose() {
     online.removeListener(_refresh);
     onlineDeals.removeListener(_refresh);
+    onlineWanted.removeListener(_refresh);
     super.dispose();
   }
 
@@ -68,9 +73,8 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
   /// Something on that side waits on me.
   bool _needsMe(MarketSide s) =>
       market.dealsFor(s).any((d) => market.myTurn(d) != null) ||
-      (s == MarketSide.buying ? onlineDeals.buying() : onlineDeals.selling()).any(
-        (d) => onlineDeals.myTurn(d) != null,
-      );
+      (s == MarketSide.buying ? onlineDeals.buying() : onlineDeals.selling())
+          .any((d) => onlineDeals.myTurn(d) != null);
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +185,13 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
   );
 
   Future<void> _postWanted() async {
+    if (onlineWanted.isOnline) {
+      final id = await showOnlineWantedSheet(context);
+      if (!mounted || id == null) return;
+      setState(() {});
+      _snack('Posted · sellers near you can offer now');
+      return;
+    }
     final ok = await showWantedSheet(context);
     if (!mounted || ok != true) return;
     setState(() {});
@@ -300,7 +311,37 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
               );
             }(),
         ]),
-      _heading('Your wanted posts'),
+      if (onlineWanted.isOnline) ...[
+        _heading('Your wanted posts on RubberLink'),
+        if (onlineWanted.mine().isEmpty)
+          _note(
+            'Tap "Post what you want" and sellers near you will offer '
+            'you stock.',
+          )
+        else
+          _list([
+            for (final p in onlineWanted.mine())
+              () {
+                final offers = onlineDeals.offersOnWanted(p.id);
+                final waiting = offers.any(
+                  (d) => onlineDeals.myTurn(d) != null,
+                );
+                return _row(
+                  key: Key('my-wanted-${p.id}'),
+                  title: '${p.productType} · ${formatKg(p.kg)}',
+                  sub:
+                      'Up to ${formatRupees(p.maxPrice)}/kg · '
+                      '${offers.length} offers',
+                  subColor: waiting ? _orange : null,
+                  trailing: '›',
+                  onTap: () => _push(OnlineWantedPage(postId: p.id)),
+                );
+              }(),
+          ]),
+      ],
+      _heading(
+        onlineWanted.isOnline ? 'Demo wanted posts' : 'Your wanted posts',
+      ),
       if (wanted.isEmpty)
         _note('Tap "Post what you want" and growers will offer you stock.')
       else
