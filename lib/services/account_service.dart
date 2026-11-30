@@ -229,32 +229,6 @@ class AccountService extends ChangeNotifier {
     _changed();
   }
 
-  /// For now (while trying out both homes): switch Grower ↔ Dealer as
-  /// often as you like, keeping the details. Set to false for the "once
-  /// only" rule.
-  static const freeRoleSwitch = true;
-
-  /// Grower ↔ dealer. With [freeRoleSwitch] off, once only, and the
-  /// optional details (which belong to the old role) are cleared.
-  void switchRole() {
-    final a = _need();
-    final to = a.isGrower ? UserRole.dealer : UserRole.grower;
-    if (freeRoleSwitch) {
-      _account = a.copyWith(role: to);
-    } else {
-      if (a.roleChanged) {
-        throw StateError('The role can be changed only once.');
-      }
-      _account = a.copyWith(
-        role: to,
-        roleChanged: true,
-        extra1: '',
-        extra2: '',
-      );
-    }
-    _changed();
-  }
-
   /// Signs out but keeps the account and data on the phone.
   void signOut() {
     _signedIn = false;

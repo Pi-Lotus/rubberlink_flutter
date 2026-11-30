@@ -24,6 +24,10 @@ class _Slot {
   final void Function() clear;
 
   const _Slot(this.key, this.export, this.import, this.clear);
+
+  /// The account and settings belong to the phone; everything else (the
+  /// books) belongs to the signed-in number.
+  bool get perNumber => key != 'account' && key != 'settings';
 }
 
 /// Saves the app's data on the device (shared_preferences: Android, Windows,
@@ -105,13 +109,27 @@ class AppStorage {
 
   SharedPreferences? _prefs;
 
-  /// What each slot last held on the device, to skip saves with no change.
+  /// The number whose books are loaded (null before anyone signs up).
+  String? _owner;
+
+  /// What each key last held on the device, to skip saves with no change.
   final Map<String, String> _saved = {};
   Timer? _ticker;
   AppLifecycleListener? _lifecycle;
   bool _saving = false;
+  bool _clearing = false;
 
   bool get isReady => _prefs != null;
+
+  /// The number whose books are loaded now.
+  String? get owner => _owner;
+
+  /// Where a slot is kept: "rubberlink.sales" for the phone, or
+  /// "rubberlink.9812345621.sales" for one number's books.
+  String _key(_Slot s, [String? owner]) {
+    final o = owner ?? _owner;
+    return s.perNumber && o != null ? '$_prefix$o.${s.key}' : _prefix + s.key;
+  }
 
   /// Loads saved data into the services, then starts watching for changes.
   /// A damaged slot starts empty; the others still load.
@@ -122,21 +140,16 @@ class AppStorage {
       debugPrint('Saving is not available on this device: $e');
       return;
     }
-    for (final slot in _slots) {
-      final raw = _prefs!.getString(_prefix + slot.key);
-      if (raw == null) continue;
-      try {
-        final decoded = jsonDecode(raw);
-        final data = decoded is Map ? decoded['data'] : null;
-        if (data is Map) {
-          slot.import(Map<String, dynamic>.from(data));
-          _saved[slot.key] = raw;
-        }
-      } catch (e) {
-        debugPrint('Saved ${slot.key} could not be read, starting empty: $e');
-        slot.clear();
-      }
+    // The account first: it says whose books to load.
+    for (final slot in _slots.where((s) => !s.perNumber)) {
+      _load(slot);
     }
+    _owner = AccountService.instance.account?.phone;
+    _moveOldBooks();
+    for (final slot in _slots.where((s) => s.perNumber)) {
+      _load(slot);
+    }
+    AccountService.instance.addListener(_accountChanged);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => saveNow());
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
@@ -149,6 +162,69 @@ class AppStorage {
     );
   }
 
+  /// Reads one slot into its service. Nothing saved, or damaged: empty.
+  void _load(_Slot slot) {
+    final key = _key(slot);
+    final raw = _prefs?.getString(key);
+    if (raw == null) {
+      slot.clear();
+      return;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      final data = decoded is Map ? decoded['data'] : null;
+      if (data is! Map) throw const FormatException('no data');
+      slot.import(Map<String, dynamic>.from(data));
+      _saved[key] = raw;
+    } catch (e) {
+      debugPrint('Saved ${slot.key} could not be read, starting empty: $e');
+      slot.clear();
+    }
+  }
+
+  /// Books saved before they were kept per number belong to the account
+  /// that was on the phone then: move them under its number, once.
+  void _moveOldBooks() {
+    final prefs = _prefs;
+    final o = _owner;
+    if (prefs == null || o == null) return;
+    for (final slot in _slots.where((s) => s.perNumber)) {
+      final old = _prefix + slot.key;
+      final raw = prefs.getString(old);
+      if (raw == null) continue;
+      if (prefs.getString(_key(slot)) == null) {
+        unawaited(prefs.setString(_key(slot), raw));
+      }
+      unawaited(prefs.remove(old));
+    }
+  }
+
+  /// Another number signed in (or signed up) on this phone: put away the
+  /// books of the last one and load this one's.
+  void _accountChanged() {
+    if (_clearing || _prefs == null) return;
+    final to = AccountService.instance.account?.phone;
+    if (to == null || to == _owner) return;
+    if (_owner != null) _writeBooks();
+    _owner = to;
+    for (final slot in _slots.where((s) => s.perNumber)) {
+      _load(slot);
+    }
+  }
+
+  /// Saves the loaded books straight away (shared_preferences keeps the
+  /// value in memory at once; the disk write follows).
+  void _writeBooks() {
+    final prefs = _prefs!;
+    for (final slot in _slots.where((s) => s.perNumber)) {
+      final key = _key(slot);
+      final raw = jsonEncode({'v': version, 'data': slot.export()});
+      if (_saved[key] == raw) continue;
+      unawaited(prefs.setString(key, raw));
+      _saved[key] = raw;
+    }
+  }
+
   /// Writes every slot whose data changed since the last save.
   Future<void> saveNow() async {
     final prefs = _prefs;
@@ -156,10 +232,12 @@ class AppStorage {
     _saving = true;
     try {
       for (final slot in _slots) {
+        // Key and data taken together, so a number change can't mix them.
+        final key = _key(slot);
         final raw = jsonEncode({'v': version, 'data': slot.export()});
-        if (_saved[slot.key] == raw) continue;
-        await prefs.setString(_prefix + slot.key, raw);
-        _saved[slot.key] = raw;
+        if (_saved[key] == raw) continue;
+        _saved[key] = raw;
+        await prefs.setString(key, raw);
       }
     } catch (e) {
       debugPrint('Could not save: $e');
@@ -168,13 +246,25 @@ class AppStorage {
     }
   }
 
-  /// Wipes everything saved and empties the app, back to a fresh start.
+  /// Wipes everything saved on this phone (every number's books too) and
+  /// empties the app, back to a fresh start.
   Future<void> clearAll() async {
-    for (final slot in _slots) {
-      slot.clear();
-      await _prefs?.remove(_prefix + slot.key);
+    _clearing = true;
+    try {
+      for (final slot in _slots) {
+        slot.clear();
+      }
+      _owner = null;
+      _saved.clear();
+      final prefs = _prefs;
+      if (prefs != null) {
+        for (final k in prefs.getKeys().where((k) => k.startsWith(_prefix))) {
+          await prefs.remove(k);
+        }
+      }
+    } finally {
+      _clearing = false;
     }
-    _saved.clear();
   }
 
   /// Stops watching (used by tests).
@@ -183,5 +273,6 @@ class AppStorage {
     _ticker = null;
     _lifecycle?.dispose();
     _lifecycle = null;
+    AccountService.instance.removeListener(_accountChanged);
   }
 }

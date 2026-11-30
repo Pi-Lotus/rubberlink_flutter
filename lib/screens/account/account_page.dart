@@ -125,18 +125,6 @@ class _AccountViewState extends State<AccountView> {
             value: a.showNumber,
             onChanged: (v) => setState(() => accounts.setShowNumber(v)),
           ),
-          () {
-            final locked = !AccountService.freeRoleSwitch && a.roleChanged;
-            return _row(
-              'Role',
-              locked
-                  ? '${a.isGrower ? 'Grower' : 'Dealer'} · changed once'
-                  : 'Switch to ${a.isGrower ? 'Dealer' : 'Grower'}',
-              key: const Key('account-role'),
-              valueColor: locked ? muted : green,
-              onTap: locked ? null : _switchRole,
-            );
-          }(),
         ]),
         const SizedBox(height: 18),
         OutlinedButton.icon(
@@ -251,41 +239,6 @@ class _AccountViewState extends State<AccountView> {
     }
   }
 
-  Future<void> _switchRole() async {
-    final a = accounts.account!;
-    final to = a.isGrower ? 'Dealer' : 'Grower';
-    if (AccountService.freeRoleSwitch) {
-      // For now: switch straight away, as often as you like.
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Switched to the $to home')));
-      accounts.switchRole();
-      return;
-    }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Switch to $to?'),
-        content: Text(
-          'You can change your role only once. Your home page changes to the '
-          '$to home. Your farm or business details are cleared; your stock, '
-          'Khata and other records stay.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep my role'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text('Switch to $to'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    accounts.switchRole(); // the app switches home page
-  }
-
   Future<void> _signOut() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -320,7 +273,8 @@ class _AccountViewState extends State<AccountView> {
         title: const Text('Clear all data?'),
         content: const Text(
           'This deletes all your stock, listings, sales, purchases, tappers, '
-          'wages, market deals and Express trips saved on this phone, and '
+          'wages, market deals and Express trips saved on this phone (for '
+          'every number signed in here), and '
           'signs you out. It can’t be undone. Your account (name, role, '
           'place) stays online: sign in with the same number to get it back.',
         ),

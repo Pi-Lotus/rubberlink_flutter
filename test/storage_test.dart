@@ -8,6 +8,7 @@ import 'package:rubberlink_flutter/models/sell_listing.dart';
 import 'package:rubberlink_flutter/models/stock_entry.dart';
 import 'package:rubberlink_flutter/models/tapper.dart';
 import 'package:rubberlink_flutter/models/transport_trip.dart';
+import 'package:rubberlink_flutter/services/account_service.dart';
 import 'package:rubberlink_flutter/services/grower_inventory_service.dart';
 import 'package:rubberlink_flutter/services/purchase_service.dart';
 import 'package:rubberlink_flutter/services/sales_service.dart';
@@ -226,6 +227,81 @@ void main() {
       await AppStorage.instance.init();
       expect(SalesService.instance.sales, isEmpty);
       expect(PurchaseService.instance.sellers, ['Kept Seller']);
+    });
+
+    test('each number keeps its own books on the phone', () async {
+      SharedPreferences.setMockInitialValues({});
+      await AppStorage.instance.init();
+      final accounts = AccountService.instance;
+      const place = ['Tripura', 'West Tripura', 'Jirania', 'Jirania'];
+
+      final a = accounts.create(
+        phone: '9000000001',
+        role: UserRole.grower,
+        name: 'Grower A',
+        place: place,
+      );
+      SalesService.instance.recordOutsideSale(
+        buyer: 'A Buyer',
+        productType: 'RSS 4',
+        kg: 50,
+        rate: 180,
+      );
+      accounts.signOut();
+
+      // A second number signs up on the same phone: empty books.
+      accounts.create(
+        phone: '9000000002',
+        role: UserRole.dealer,
+        name: 'Dealer B',
+        place: place,
+      );
+      expect(AppStorage.instance.owner, '9000000002');
+      expect(SalesService.instance.sales, isEmpty);
+      TapperService.instance.addTapper(name: 'B Tapper');
+      accounts.signOut();
+
+      // A signs back in: A's books, not B's.
+      accounts.useAccount(a);
+      expect(SalesService.instance.sales.single.buyer, 'A Buyer');
+      expect(TapperService.instance.tappers, isEmpty);
+
+      // And after a restart, still A's.
+      await AppStorage.instance.saveNow();
+      AppStorage.instance.dispose();
+      SalesService.instance.clearAll();
+      await AppStorage.instance.init();
+      expect(SalesService.instance.sales.single.buyer, 'A Buyer');
+    });
+
+    test('books saved before go to the account on the phone', () async {
+      SharedPreferences.setMockInitialValues({
+        'rubberlink.account': jsonEncode({
+          'v': 1,
+          'data': {
+            'signedIn': true,
+            'account': {
+              'phone': '9000000001',
+              'role': 'grower',
+              'name': 'Grower A',
+              'place': ['Tripura', 'West Tripura', 'Jirania', 'Jirania'],
+            },
+          },
+        }),
+        'rubberlink.purchases': jsonEncode({
+          'v': 1,
+          'data': {
+            'purchases': [],
+            'sellers': ['Old Seller'],
+            'last': 4,
+          },
+        }),
+      });
+      await AppStorage.instance.init();
+      expect(PurchaseService.instance.sellers, ['Old Seller']);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('rubberlink.purchases'), isNull);
+      expect(prefs.getString('rubberlink.9000000001.purchases'), isNotNull);
     });
 
     test('Clear all data empties everything and the device', () async {

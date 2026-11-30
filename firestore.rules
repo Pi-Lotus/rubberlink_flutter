@@ -1,9 +1,9 @@
 rules_version = '2';
 
 // RubberLink database rules.
-// For now only accounts are online: each signed-in person can read and
-// write their own account, and nothing else. Everything not listed here
-// stays locked. The market gets its own rules when it moves online.
+// Online so far: accounts (each person reads and writes only their own)
+// and market listings (everyone signed in reads them; only the seller
+// writes them). Everything not listed here stays locked.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -12,6 +12,20 @@ service cloud.firestore {
       allow read: if isMe(uid);
       allow create, update: if isMe(uid) && validAccount();
       allow delete: if isMe(uid);
+    }
+
+    // listings/{uid_listingId}: rubber for sale. No seller name or number
+    // is stored: buyers see grade, kg, price, place and terms only.
+    match /listings/{id} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+          && id.matches(request.auth.uid + '_[A-Za-z0-9-]+')
+          && validListing();
+      allow update: if request.auth != null
+          && resource.data.ownerUid == request.auth.uid
+          && validListing();
+      allow delete: if request.auth != null
+          && resource.data.ownerUid == request.auth.uid;
     }
 
     function isMe(uid) {
@@ -33,6 +47,31 @@ service cloud.firestore {
           && d.place is list && d.place.size() == 4
           && d.showNumber is bool
           && d.roleChanged is bool
+          && d.updatedAt == request.time;
+    }
+
+    // A listing: the seller's role and place must match their account.
+    function validListing() {
+      let d = request.resource.data;
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return d.keys().hasOnly([
+               'ownerUid', 'sellerRole', 'listingNumber', 'productType',
+               'kg', 'price', 'place', 'until', 'delivery', 'payment',
+               'status', 'sig', 'updatedAt'
+             ])
+          && d.ownerUid == request.auth.uid
+          && d.sellerRole == me.role
+          && d.place == me.place
+          && d.listingNumber is string && d.listingNumber.size() <= 20
+          && d.productType is string && d.productType.size() > 0
+          && d.productType.size() <= 30
+          && d.kg is number && d.kg > 0 && d.kg <= 100000
+          && d.price is number && d.price > 0 && d.price <= 10000
+          && d.until is timestamp
+          && d.delivery is string && d.delivery.size() <= 40
+          && d.payment is string && d.payment.size() <= 40
+          && d.status == 'active'
+          && d.sig is string && d.sig.size() <= 300
           && d.updatedAt == request.time;
     }
   }

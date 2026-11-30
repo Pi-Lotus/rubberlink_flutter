@@ -398,7 +398,7 @@ class _SignupPageState extends State<SignupPage> {
       Icons.storefront_outlined,
       const Color(0xFF7A4FA3),
     ),
-    _hint('Picked wrong? You can change it once from Account.'),
+    _hint('Pick carefully: the role can’t be changed later.'),
   ];
 
   List<Widget> _detailsStep() {

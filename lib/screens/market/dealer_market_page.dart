@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
 import '../../models/market.dart';
+import '../../services/account_service.dart';
 import '../../services/market_service.dart';
+import '../../services/online_listings.dart';
 import '../../widgets/sheet_widgets.dart';
 import 'deal_page.dart';
 import 'market_page.dart';
@@ -29,7 +31,24 @@ class DealerMarketPage extends StatefulWidget {
 
 class _DealerMarketPageState extends State<DealerMarketPage> {
   final market = MarketService.instance;
+  final online = OnlineListings.current;
   String? grade; // grade filter, null = all
+
+  @override
+  void initState() {
+    super.initState();
+    online.addListener(_refresh); // new listings show up live
+  }
+
+  @override
+  void dispose() {
+    online.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _push(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -171,12 +190,46 @@ class _DealerMarketPageState extends State<DealerMarketPage> {
         .toList();
     final listings = market.availableListings(productType: grade);
     final wanted = market.myWanted.where((w) => !w.closed).toList();
+    final real = online
+        .forBuyer(AccountService.instance.account?.place)
+        .where((l) => grade == null || l.productType == grade)
+        .toList();
+    final now = DateTime.now();
     return [
       if (open.isNotEmpty) ...[
         _heading('Your deals'),
         _list([for (final d in open) _dealRow(d)]),
       ],
-      _heading('For sale near you'),
+      if (online.isOnline) ...[
+        _heading('For sale on RubberLink'),
+        if (real.isEmpty)
+          _note(
+            'No one has rubber listed right now. New listings show here '
+            'as soon as they’re posted.',
+          )
+        else
+          _list([
+            for (final l in real)
+              () {
+                final diff = l.price - MarketService.rateOf(l.productType);
+                return _row(
+                  key: Key('online-${l.id}'),
+                  title: '${l.productType} · ${formatKg(l.kg)}',
+                  sub:
+                      '${l.village}, ${l.block} · '
+                      '${l.byDealer ? 'Dealer' : 'Grower'}',
+                  sub2: _daysText(l.daysLeft(now)),
+                  sub2Color: l.daysLeft(now) <= 1 ? _orange : null,
+                  trailing: formatRupees(l.price),
+                  trailingColor: diff > 0 ? _red : _green,
+                  onTap: () => _push(OnlineListingPage(listingId: l.id)),
+                );
+              }(),
+          ]),
+      ],
+      _heading(
+        online.isOnline ? 'Sample listings (demo)' : 'For sale near you',
+      ),
       Wrap(
         spacing: 6,
         runSpacing: 6,
@@ -520,6 +573,158 @@ class SampleListingPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+String _daysText(int days) => days <= 0
+    ? 'Ends today'
+    : days == 1
+    ? '1 day left'
+    : '$days days left';
+
+/// A real listing from someone on RubberLink, as a buyer sees it. Offers
+/// come in the next step; for now it shows what's for sale.
+class OnlineListingPage extends StatelessWidget {
+  final String listingId;
+
+  const OnlineListingPage({super.key, required this.listingId});
+
+  @override
+  Widget build(BuildContext context) {
+    final online = OnlineListings.current;
+    return ListenableBuilder(
+      listenable: online,
+      builder: (context, _) {
+        final l = online.byId(listingId);
+        return Scaffold(
+          backgroundColor: SheetStyle.background,
+          appBar: AppBar(
+            title: Text(l?.productType ?? 'Listing'),
+            backgroundColor: SheetStyle.background,
+            actions: [
+              if (l != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 14),
+                  child: Center(
+                    child: _tag(
+                      _daysText(l.daysLeft(DateTime.now())),
+                      _orange,
+                      const Color(0xFFF5EDE1),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          body: l == null
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'This listing has ended or was taken down.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _muted),
+                    ),
+                  ),
+                )
+              : _body(l),
+        );
+      },
+    );
+  }
+
+  Widget _body(OnlineListing l) {
+    final rate = MarketService.rateOf(l.productType);
+    final diff = l.price - rate;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    formatRupees(l.price),
+                    key: const Key('online-price'),
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: _green,
+                    ),
+                  ),
+                  const Text(
+                    ' /kg',
+                    style: TextStyle(fontSize: 13, color: _muted),
+                  ),
+                  const Spacer(),
+                  Text(
+                    formatKg(l.kg),
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                'Market today ${formatRupees(rate)}'
+                '${diff == 0
+                    ? ''
+                    : diff > 0
+                    ? ' · ${formatRupees(diff)} over'
+                    : ' · ${formatRupees(-diff)} under'}'
+                ' · Total ${formatRupees(l.price * l.kg)}',
+                style: const TextStyle(fontSize: 13, color: _muted),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _line),
+          ),
+          child: Column(
+            children: [
+              _kv('Place', '${l.village}, ${l.block}'),
+              _kv('District', l.place[1]),
+              _kv('Available until', formatDate(l.until)),
+              _kv('Pickup', l.delivery),
+              _kv('Payment', l.payment),
+              _kv('Seller', l.byDealer ? 'Dealer' : 'Grower'),
+              if (l.listingNumber.isNotEmpty) _kv('Listing', l.listingNumber),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'The seller’s name and number show once a deal is made.',
+          style: TextStyle(fontSize: 12, color: _muted),
+        ),
+        const SizedBox(height: 16),
+        const FilledButton(
+          key: Key('online-make-offer'),
+          onPressed: null,
+          style: ButtonStyle(
+            minimumSize: WidgetStatePropertyAll(Size(0, 50)),
+            shape: WidgetStatePropertyAll(StadiumBorder()),
+          ),
+          child: Text('Make offer · coming next'),
+        ),
+      ],
     );
   }
 }

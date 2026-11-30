@@ -61,23 +61,6 @@ void main() {
       expect(accounts.signedIn, isTrue);
     });
 
-    test('for now the role switches back and forth, keeping details', () {
-      expect(AccountService.freeRoleSwitch, isTrue);
-      accounts.create(
-        phone: '9812345621',
-        role: UserRole.grower,
-        name: 'Bimal',
-        extra1: 'Debbarma Garden',
-        place: jirania,
-      );
-      accounts.switchRole();
-      expect(accounts.account!.role, UserRole.dealer);
-      accounts.switchRole();
-      accounts.switchRole();
-      expect(accounts.account!.role, UserRole.dealer);
-      expect(accounts.account!.extra1, 'Debbarma Garden');
-    });
-
     test('saved and loaded', () {
       accounts.create(
         phone: '9812345621',
@@ -163,7 +146,7 @@ void main() {
     expect(find.text('Welcome, Bimal!'), findsOneWidget);
   });
 
-  testWidgets('a dealer gets the dealer home; switch back and forth', (
+  testWidgets('a dealer gets the dealer home; the role is fixed', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -184,22 +167,11 @@ void main() {
     expect(find.text('My Tappers'), findsNothing); // grower only
     expect(find.text('Purchases'), findsNothing); // a tab in Khata
 
-    Future<void> switchRole() async {
-      await tester.tap(find.text('Account'));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('account-role')),
-        200,
-      );
-      await tester.tap(find.byKey(const Key('account-role')));
-      await tester.pumpAndSettle();
-    }
-
-    await switchRole(); // → Grower
-    expect(find.text('My Tappers'), findsOneWidget);
-    expect(find.byKey(const Key('dealer-market')), findsNothing);
-    await switchRole(); // → Dealer
-    expect(find.byKey(const Key('dealer-market')), findsOneWidget);
+    // Account: the role is shown but can't be changed.
+    await tester.tap(find.text('Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dealer'), findsWidgets);
+    expect(find.textContaining('Switch to'), findsNothing);
   });
 
   testWidgets('dealer Market: make an offer on a listing', (tester) async {
