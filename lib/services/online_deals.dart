@@ -262,7 +262,7 @@ class OnlineDeal {
 double? _double(Object? v) => v is num ? v.toDouble() : null;
 
 /// Deals with real people on RubberLink. Growers sell; dealers buy (and
-/// sell too). The rules are the demo's: the seller confirms last, a buyer
+/// sell too). The rules: the seller confirms last, a buyer
 /// may take part of a listing, and names show only once the deal is made.
 abstract class OnlineDeals extends ChangeNotifier {
   static OnlineDeals current = NoOnlineDeals();

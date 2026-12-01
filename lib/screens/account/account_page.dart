@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/storage/app_storage.dart';
 import '../../services/account_service.dart';
+import '../../services/books_backup.dart';
 import '../../services/phone_sign_in.dart';
 import '../../widgets/sheet_widgets.dart';
 import 'place_picker.dart';
@@ -103,6 +104,22 @@ class _AccountViewState extends State<AccountView> {
             _row(a.isGrower ? 'Trees tapped' : 'Trade licence', a.extra2),
           _row('Market record', 'New on RubberLink'),
         ]),
+        const SizedBox(height: 10),
+        ListenableBuilder(
+          listenable: BooksBackup.current,
+          builder: (context, _) {
+            final backup = BooksBackup.current;
+            return _box([
+              _row(
+                'Backup',
+                backup.statusLine,
+                key: const Key('account-backup'),
+                valueColor: backup.problem != null ? red : null,
+                onTap: backup.isOnline ? _backUpNow : null,
+              ),
+            ]);
+          },
+        ),
         const SizedBox(height: 10),
         _box([
           SwitchListTile(
@@ -227,6 +244,16 @@ class _AccountViewState extends State<AccountView> {
     ),
   );
 
+  Future<void> _backUpNow() async {
+    _snack('Backing up…');
+    try {
+      await BooksBackup.current.backUpNow();
+      if (mounted) _snack('Books backed up');
+    } on StateError catch (e) {
+      if (mounted) _snack(e.message);
+    }
+  }
+
   Future<void> _editPlace() async {
     final a = accounts.account!;
     final saved = await showRubberSheet<bool>(
@@ -261,6 +288,7 @@ class _AccountViewState extends State<AccountView> {
       ),
     );
     if (ok != true) return;
+    await BooksBackup.current.beforeSignOut(); // last changes go up first
     await PhoneSignIn.current.signOut(); // ends the online session too
     accounts.signOut();
   }
@@ -274,9 +302,9 @@ class _AccountViewState extends State<AccountView> {
         content: const Text(
           'This deletes all your stock, listings, sales, purchases, tappers, '
           'wages, market deals and Express trips saved on this phone (for '
-          'every number signed in here), and '
-          'signs you out. It can’t be undone. Your account (name, role, '
-          'place) stays online: sign in with the same number to get it back.',
+          'every number signed in here), and signs you out. Your account and '
+          'your books backup stay online: sign in with the same number and '
+          'tap Restore to get them back.',
         ),
         actions: [
           TextButton(
@@ -292,6 +320,7 @@ class _AccountViewState extends State<AccountView> {
       ),
     );
     if (ok != true) return;
+    await BooksBackup.current.beforeSignOut(); // the backup gets the latest
     await PhoneSignIn.current.signOut();
     await AppStorage.instance.clearAll(); // back to sign-up
   }

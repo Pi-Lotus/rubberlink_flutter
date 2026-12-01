@@ -233,16 +233,63 @@ class AppStorage {
     try {
       for (final slot in _slots) {
         // Key and data taken together, so a number change can't mix them.
+        final owner = _owner;
         final key = _key(slot);
         final raw = jsonEncode({'v': version, 'data': slot.export()});
         if (_saved[key] == raw) continue;
         _saved[key] = raw;
         await prefs.setString(key, raw);
+        if (slot.perNumber && owner != null) {
+          onBookSaved?.call(owner, slot.key, raw); // for the online backup
+        }
       }
     } catch (e) {
       debugPrint('Could not save: $e');
     } finally {
       _saving = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Backup
+
+  /// Called after one of a number's books is saved on the phone:
+  /// (number, book, saved text). Set at start-up for the online backup.
+  static void Function(String phone, String book, String raw)? onBookSaved;
+
+  /// The names of the books kept per number.
+  List<String> get bookNames => [
+    for (final s in _slots)
+      if (s.perNumber) s.key,
+  ];
+
+  /// True when this phone has any books saved for [phone].
+  bool hasBooksFor(String phone) =>
+      _prefs?.getKeys().any((k) => k.startsWith('$_prefix$phone.')) ?? false;
+
+  /// The loaded number's books as saved (book → text), for a full backup.
+  Map<String, String> currentBooks() => {
+    for (final s in _slots)
+      if (s.perNumber) s.key: jsonEncode({'v': version, 'data': s.export()}),
+  };
+
+  /// Puts books from a backup on the phone for [phone]; they load when
+  /// that number signs in. Unknown book names are skipped.
+  Future<void> putBooks(String phone, Map<String, String> books) async {
+    final prefs = _prefs;
+    if (prefs == null) throw StateError('Saving isn’t available here.');
+    final names = bookNames.toSet();
+    for (final MapEntry(key: book, value: raw) in books.entries) {
+      if (!names.contains(book)) continue;
+      final key = '$_prefix$phone.$book';
+      _saved.remove(key);
+      await prefs.setString(key, raw);
+    }
+    // Already this number's books on screen: load them now.
+    if (_owner == phone) {
+      for (final slot in _slots.where((s) => s.perNumber)) {
+        _load(slot);
+      }
     }
   }
 

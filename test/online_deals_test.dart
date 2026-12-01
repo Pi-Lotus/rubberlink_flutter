@@ -192,7 +192,7 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: MarketPage()));
     await tester.pumpAndSettle();
-    expect(find.text('Offers on RubberLink'), findsOneWidget);
+    expect(find.text('Offers and deals'), findsOneWidget);
     expect(find.text('Dealer in Hezamara · RSS 4 · 150 kg'), findsOneWidget);
     expect(find.text('Answer the offer'), findsOneWidget);
 

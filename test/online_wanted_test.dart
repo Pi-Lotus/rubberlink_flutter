@@ -232,7 +232,7 @@ void main() {
       find.byKey(Key('online-wanted-$postId')),
       200,
     );
-    expect(find.text('Buyers want on RubberLink'), findsOneWidget);
+    expect(find.text('Buyers want'), findsOneWidget);
     expect(find.text('You have 250 kg free in My Stock'), findsOneWidget);
     await tester.tap(find.byKey(Key('online-wanted-offer-$postId')));
     await tester.pumpAndSettle();

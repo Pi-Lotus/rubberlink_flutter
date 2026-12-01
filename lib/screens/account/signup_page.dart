@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../core/formatters.dart';
+import '../../core/storage/app_storage.dart';
 import '../../services/account_service.dart';
+import '../../services/books_backup.dart';
 import '../../services/phone_sign_in.dart';
 import '../../widgets/sheet_widgets.dart';
 import 'place_picker.dart';
@@ -95,10 +98,60 @@ class _SignupPageState extends State<SignupPage> {
   Future<void> _afterVerified() async {
     final saved = await signIn.loadAccount(phone.text);
     if (saved != null) {
+      await _offerRestore(saved.phone);
       accounts.useAccount(saved); // the app switches to Home
       return;
     }
     if (mounted) setState(() => step = 2);
+  }
+
+  /// A known number on a phone without its books (new, reset or cleared):
+  /// offer to bring them back from the online backup.
+  Future<void> _offerRestore(String number) async {
+    final backup = BooksBackup.current;
+    if (!backup.isOnline || AppStorage.instance.hasBooksFor(number)) return;
+    final DateTime at;
+    try {
+      final found = await backup.findBackup();
+      if (found == null) return;
+      at = found;
+    } catch (_) {
+      return; // no internet: carry on, it can be restored later
+    }
+    if (!mounted) return;
+    final restore = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore your books?'),
+        content: Text(
+          'You have a backup from ${formatDate(at)}: Khata, stock, tappers, '
+          'cashbook and trips. Bring them to this phone?',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('restore-skip'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Start empty'),
+          ),
+          TextButton(
+            key: const Key('restore-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (restore != true) return;
+    try {
+      final books = await backup.download();
+      await AppStorage.instance.putBooks(number, books);
+      if (mounted) _snack('Books restored');
+    } catch (_) {
+      if (mounted) {
+        _snack('Couldn’t restore now. Sign out and in again to try later.');
+      }
+    }
   }
 
   void _snack(String t) =>

@@ -26,8 +26,7 @@ String _daysText(int d) => d <= 0
     : '$d days left';
 
 /// The grades a dealer can ask for.
-List<String> get wantedGrades =>
-    {for (final l in MarketService.sampleListings) l.productType}.toList();
+List<String> get wantedGrades => List.of(MarketService.grades);
 
 // -----------------------------------------------------------------------------
 // Posting (dealer)

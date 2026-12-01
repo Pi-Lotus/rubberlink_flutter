@@ -7,6 +7,7 @@ import 'screens/account/signup_page.dart';
 import 'screens/dealer/dealer_home_page.dart';
 import 'screens/grower/grower_home_page.dart';
 import 'services/account_service.dart';
+import 'services/books_backup.dart';
 import 'services/online_deals.dart';
 import 'services/online_listings.dart';
 import 'services/online_wanted.dart';
@@ -43,6 +44,10 @@ Future<void> startFirebase() async {
     OnlineListings.current = FirebaseOnlineListings();
     // Dealers' wanted posts, live.
     OnlineWanted.current = FirebaseOnlineWanted();
+    // A private online copy of the books, saved as they change.
+    final backup = FirebaseBooksBackup();
+    BooksBackup.current = backup;
+    AppStorage.onBookSaved = backup.bookSaved;
   } catch (e) {
     debugPrint('Firebase did not start: $e');
   }

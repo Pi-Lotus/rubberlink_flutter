@@ -1,10 +1,10 @@
 rules_version = '2';
 
 // RubberLink database rules.
-// Online so far: accounts (each person reads and writes only their own),
-// market listings (everyone signed in reads them; only the seller writes
-// them), wanted posts (same) and deals (only the two sides). Everything
-// else stays locked.
+// Online so far: accounts and books backups (each person reads and writes
+// only their own), market listings (everyone signed in reads them; only
+// the seller writes them), wanted posts (same) and deals (only the two
+// sides). Everything else stays locked.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -13,6 +13,25 @@ service cloud.firestore {
       allow read: if isMe(uid);
       allow create, update: if isMe(uid) && validAccount();
       allow delete: if isMe(uid);
+    }
+
+    // users/{uid}/backup/{book}: a private copy of the books on the phone
+    // (Khata, stock, tappers…), one document per book, plus "info".
+    match /users/{uid}/backup/{book} {
+      allow read, delete: if isMe(uid);
+      allow create, update: if isMe(uid) && validBackup(book);
+    }
+
+    function validBackup(book) {
+      let d = request.resource.data;
+      return d.updatedAt == request.time
+          && (book == 'info'
+              ? d.keys().hasOnly(['updatedAt', 'books'])
+                  && d.books is list && d.books.size() <= 20
+              : book in ['stock', 'sales', 'purchases', 'tappers',
+                         'expenses', 'express', 'market', 'cashbook']
+                  && d.keys().hasOnly(['data', 'updatedAt'])
+                  && d.data is string && d.data.size() < 1000000);
     }
 
     // listings/{uid_listingId}: rubber for sale. No seller name or number

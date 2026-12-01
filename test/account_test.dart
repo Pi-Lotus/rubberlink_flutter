@@ -6,7 +6,6 @@ import 'package:rubberlink_flutter/main.dart';
 import 'package:rubberlink_flutter/models/market.dart';
 import 'package:rubberlink_flutter/services/account_service.dart';
 import 'package:rubberlink_flutter/services/market_service.dart';
-import 'package:rubberlink_flutter/services/purchase_service.dart';
 
 void main() {
   final accounts = AccountService.instance;
@@ -174,12 +173,11 @@ void main() {
     expect(find.textContaining('Switch to'), findsNothing);
   });
 
-  testWidgets('dealer Market: make an offer on a listing', (tester) async {
+  testWidgets('dealer Market: buying and selling sides', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.reset);
     MarketService.instance.clearAll();
-    PurchaseService.instance.clearAll();
     accounts.create(
       phone: '9812345621',
       role: UserRole.dealer,
@@ -191,18 +189,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('For sale near you'), findsOneWidget);
     expect(find.text('Post what you want'), findsOneWidget);
+    expect(find.textContaining('Sample'), findsNothing); // no demo
+    expect(find.textContaining('Demo'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('sample-SL1')));
+    await tester.tap(find.text('I’m selling'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('make-offer')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Send offer')); // at the asking price
-    await tester.pumpAndSettle();
-    // The grower takes it: the deal page opens, ready to weigh.
-    expect(find.byKey(const Key('deal-weigh')), findsOneWidget);
-    expect(
-      MarketService.instance.dealsFor(MarketSide.buying).single.status,
-      DealStatus.confirmed,
+    expect(MarketService.instance.side, MarketSide.selling);
+    expect(find.text('Offers and deals'), findsOneWidget);
+    expect(find.text('Post listing'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('dealer-margin')),
+      200,
     );
+    expect(find.text('This month'), findsOneWidget);
   });
 }

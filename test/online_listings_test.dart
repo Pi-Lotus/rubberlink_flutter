@@ -117,9 +117,9 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: DealerMarketPage()));
     await tester.pumpAndSettle();
-    expect(find.text('For sale on RubberLink'), findsOneWidget);
+    expect(find.text('For sale near you'), findsOneWidget);
     expect(find.textContaining('No one has rubber listed'), findsOneWidget);
-    expect(find.text('Sample listings (demo)'), findsOneWidget);
+    expect(find.textContaining('Sample'), findsNothing);
 
     // A grower posts on another phone: it shows up without a refresh.
     fake.replace([listing('u1_RL-LST-1', ranirbazar)]);
